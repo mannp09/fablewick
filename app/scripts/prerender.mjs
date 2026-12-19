@@ -46,14 +46,14 @@ const pages = [
     route: '',
     title: 'Fablewick',
     description: 'A free storybook library for curious kids, in five languages.',
-    image: '/fablewick/og/fablewick.jpg',
+    image: '/fablewick/og/fablewick-logo.jpg',
     ...wide,
   },
   {
     route: 'heritage',
     title: 'Ramkabir, the Heritage Edition | Fablewick',
     description: 'Five stories from the Ram and Kabir tradition, in three reading levels. English, Hindi and Gujarati.',
-    image: '/fablewick/og/ramkabir.jpg',
+    image: '/fablewick/og/ramkabir-logo.jpg',
     ...wide,
   },
   ...data('fablewick').map((b) => ({

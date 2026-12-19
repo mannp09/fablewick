@@ -59,6 +59,12 @@ it: a glass bar, quiet type, pill buttons, cards with nothing drawn around
 them. The system face on Apple devices, Manrope everywhere else, upright
 always. Amber (`--flame`) marks the one thing to press.
 
+- `scripts/wordmarks/`: the two logos (2026-12-19). `trace.py` traces the
+  letters of the smooth original (`../src/assets/fablewick-logo.jpg`);
+  `logo.py` sets Fablewick from them and Ramkabir from the same letters plus
+  an R, m and r drawn from their parts, and writes `src/assets/brand/*.svg`.
+  `components/Wordmark.tsx` shows them. `scripts/link_pictures.py` draws the
+  two link previews; a changed picture needs a new file name.
 - `src/sky/`: the sky. Stays mounted across pages, warms on `/heritage`,
   turns down behind story text, stands still under reduced motion.
 - `src/stage/`: the one reader both libraries use (`StoryStage`), and

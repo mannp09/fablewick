@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import headshot from '../assets/brand/headshot.jpg';
-import logo from '../assets/brand/logo.webp';
 import Button from '../components/Button';
 import { IconEnvelope, IconGlobe, IconLinkedIn } from '../components/icons';
 import PageMeta from '../components/PageMeta';
@@ -9,6 +8,7 @@ import Reveal from '../components/Reveal';
 import SiteFooter from '../components/SiteFooter';
 import StoryCard from '../components/StoryCard';
 import SupportRow from '../components/SupportRow';
+import Wordmark from '../components/Wordmark';
 import { LANGUAGES, useLanguage, type LanguageCode } from '../context/LanguageContext';
 import { fablewickBooks, ramkabirBooks } from '../data';
 import { ui } from '../i18n/ui';
@@ -71,7 +71,7 @@ export default function Library() {
       <section className="hero wrap">
         <h1 className="hero-logo">
           <span className="hero-candle" aria-hidden="true" />
-          <img src={logo} alt="Fablewick" width={887} height={199} draggable={false} />
+          <Wordmark name="fablewick" />
         </h1>
         <p className="hero-line">{ui('tagline', lang)}</p>
         <Button to={`/read/${lead.book.slug}`}>{ui(lead.resumed ? 'continueReading' : 'startReading', lang)}</Button>
@@ -122,7 +122,10 @@ export default function Library() {
             </div>
             <div className="heritage-words">
               <p className="hero-kicker">{ui('heritageEdition', lang)}</p>
-              <h2 className="section-title">{ui('ramkabir', lang)}</h2>
+              <h2 className="heritage-logo">
+                <Wordmark name="ramkabir" />
+                {(lang === 'hi' || lang === 'gu') && <span className="native-name">{ui('ramkabir', lang)}</span>}
+              </h2>
               <p className="section-line">{ui('ramkabirLine', lang)}</p>
               <p className="heritage-languages" lang="en">
                 English, <span lang="hi">हिन्दी</span>, <span lang="gu">ગુજરાતી</span>

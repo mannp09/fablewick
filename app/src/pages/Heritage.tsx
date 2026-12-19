@@ -5,6 +5,7 @@ import PageMeta from '../components/PageMeta';
 import Reveal from '../components/Reveal';
 import SiteFooter from '../components/SiteFooter';
 import StoryCard from '../components/StoryCard';
+import Wordmark from '../components/Wordmark';
 import { LANGUAGES, RAMKABIR_LANGUAGE_CODES, useLanguage } from '../context/LanguageContext';
 import { ramkabirBooks } from '../data';
 import LevelControl from '../heritage/LevelControl';
@@ -24,7 +25,11 @@ export default function Heritage() {
 
       <section className="hero hero-ramkabir wrap">
         <p className="hero-kicker">{ui('heritageEdition', lang)}</p>
-        <h1 className="hero-title">{ui('ramkabir', lang)}</h1>
+        <h1 className="hero-logo">
+          <span className="hero-candle" aria-hidden="true" />
+          <Wordmark name="ramkabir" />
+          {lang !== 'en' && <span className="native-name">{ui('ramkabir', lang)}</span>}
+        </h1>
         <p className="hero-line">{ui('ramkabirLine', lang)}</p>
         <div className="hero-controls">
           <LevelControl

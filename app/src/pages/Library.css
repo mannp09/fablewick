@@ -33,6 +33,24 @@
   position: relative;
   width: min(600px, 84vw);
 }
+/* A shorter word at the same letter size; its flame sits nearer the end. */
+.hero-ramkabir .hero-logo {
+  width: min(573px, 80.2vw);
+  margin-top: 18px;
+}
+.hero-ramkabir .hero-candle {
+  left: 88%;
+  top: calc(0.18 * 21.9 / 100 * min(573px, 80.2vw));
+}
+/* The same name in the page's own script, for a Hindi or Gujarati reader. */
+.native-name {
+  position: relative;
+  display: block;
+  margin-top: 14px;
+  font-size: clamp(26px, 2.6vw, 34px);
+  font-weight: 600;
+  line-height: 1.4;
+}
 .hero-logo img {
   position: relative;
   width: 100%;
@@ -41,8 +59,8 @@
 /* Candlelight, centred on the flame that dots the i. */
 .hero-candle {
   position: absolute;
-  left: 73.3%;
-  top: 16%;
+  left: 73.4%;
+  top: 18%;
   width: 86%;
   aspect-ratio: 1;
   translate: -50% -50%;
@@ -93,19 +111,8 @@
   font-weight: 600;
   color: var(--flame);
 }
-.hero-title {
-  font-size: clamp(60px, 9vw, 128px);
-  font-weight: 600;
-  line-height: 1.05;
-  letter-spacing: -0.035em;
-  text-shadow: 0 0 70px rgba(242, 176, 110, 0.55);
-}
-.hero-title:lang(hi),
-.hero-title:lang(gu) {
-  line-height: 1.32;
-}
 .hero-ramkabir .hero-line {
-  margin-top: 14px;
+  margin-top: 24px;
 }
 .hero-controls {
   display: flex;
@@ -212,6 +219,13 @@ section[id] {
 }
 .heritage-words {
   padding: 26px 24px 32px;
+}
+.heritage-logo {
+  margin: 8px 0 4px;
+}
+.heritage-logo .wordmark {
+  width: clamp(210px, 21vw, 330px);
+  height: auto;
 }
 .heritage-words .btn {
   margin-top: 20px;

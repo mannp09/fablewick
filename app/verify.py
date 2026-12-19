@@ -318,7 +318,7 @@ def check_heritage(s):
         p.click(".bar-button")
         s.check("ramkabir: header offers its 3 languages", p.locator(".bar-popover .lang-option").count() == 3)
         p.click(f".bar-popover .lang-option >> nth={i}")
-        s.check("ramkabir: header language changes the page", bool(want.search(p.inner_text(".hero-title"))))
+        s.check("ramkabir: header language changes the page", bool(want.search(p.inner_text(".native-name"))))
     p.click(".hero-languages button[lang=en]")
     p.click(".segmented button >> nth=2")
     p.reload()
@@ -342,16 +342,16 @@ def check_heritage(s):
     s.check("ramkabir reader: language changes the words", bool(GUJARATI.search(p.inner_text(".leaf-text"))))
     p.keyboard.press("Escape")
     p.click(".stage-home")
-    p.wait_for_selector(".hero-title")
+    p.wait_for_selector(".hero-ramkabir .wordmark")
     s.check("ramkabir: shelf follows the level and language picked in a story",
             p.get_attribute(".segmented button >> nth=0", "aria-pressed") == "true"
-            and bool(GUJARATI.search(p.inner_text(".hero-title"))))
+            and bool(GUJARATI.search(p.inner_text(".native-name"))))
 
     # A language Ramkabir does not have falls back to English there only.
     s.open(p)
     p.click(".hero-languages button[lang=es]")
     p.click(".bar-nav a >> nth=1")
-    p.wait_for_selector(".hero-title")
+    p.wait_for_selector(".hero-ramkabir .wordmark")
     s.check("ramkabir: Spanish readers get English", p.evaluate("document.documentElement.lang") == "en")
     p.click(".bar-nav a >> nth=0")
     p.wait_for_selector(".hero-logo")

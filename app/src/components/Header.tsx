@@ -6,6 +6,7 @@ import { ui } from '../i18n/ui';
 import { IconGlobe } from './icons';
 import LanguageList from './LanguageList';
 import { useDismiss } from './useDismiss';
+import Wordmark from './Wordmark';
 import './Header.css';
 
 // The bar on the library and Ramkabir pages. Stories have their own bar,
@@ -47,9 +48,9 @@ export default function Header() {
   return (
     <header className="bar" ref={root}>
       <div className="bar-inner wrap">
-        <Link to="/" className="bar-mark" onClick={close} lang="en">
+        <Link to="/" className="bar-mark" onClick={close}>
           <img src={mark} alt="" width={30} height={26} />
-          Fablewick
+          <Wordmark name="fablewick" />
         </Link>
 
         <nav className="bar-nav" aria-label="Fablewick">
