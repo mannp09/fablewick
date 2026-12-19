@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom';
 const positions = new Map<string, number>();
 const isStory = (path: string) => /(^|\/)read\//.test(path);
 
-// Where the page sits after a move: an #anchor scrolls to its section,
+// Where the page, and the keyboard, sit after a move: an #anchor scrolls to its section,
 // closing a story returns to the spot it was opened from, and any other
 // move starts at the top.
 export default function ScrollManager() {
@@ -17,12 +17,15 @@ export default function ScrollManager() {
     const from = last.current;
     last.current = { path: pathname, first: false };
     if (!isStory(pathname)) {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
       if (hash) {
         const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         const smooth = !from.first && from.path === pathname && !still;
         document.getElementById(hash.slice(1))?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
       } else if (!from.first && isStory(from.path)) {
         window.scrollTo(0, positions.get(pathname) ?? 0);
+        // Keyboard readers land on the story they just closed.
+        document.querySelector<HTMLElement>(`a.story[href$="${from.path}"]`)?.focus({ preventScroll: true });
       } else if (!from.first) {
         window.scrollTo(0, 0);
       }

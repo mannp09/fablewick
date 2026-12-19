@@ -10,7 +10,7 @@ type Entry = Record<LanguageCode, string>;
 const UI = {
   library: { en: 'Library', hi: 'पुस्तकालय', gu: 'પુસ્તકાલય', es: 'Biblioteca', fr: 'Bibliothèque' },
   ramkabir: { en: 'Ramkabir', hi: 'रामकबीर', gu: 'રામકબીર', es: 'Ramkabir', fr: 'Ramkabir' },
-  about: { en: 'About', hi: 'हमारे बारे में', gu: 'અમારા વિશે', es: 'Sobre', fr: 'À propos' },
+  about: { en: 'About', hi: 'हमारे बारे में', gu: 'અમારા વિશે', es: 'Acerca de', fr: 'À propos' },
   menu: { en: 'Menu', hi: 'मेनू', gu: 'મેનુ', es: 'Menú', fr: 'Menu' },
   language: { en: 'Language', hi: 'भाषा', gu: 'ભાષા', es: 'Idioma', fr: 'Langue' },
   tagline: {

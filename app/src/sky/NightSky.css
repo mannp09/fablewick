@@ -47,7 +47,7 @@
   transition: opacity 1s ease;
 }
 body:has(.leaf-story) .sky-stars {
-  opacity: 0.5;
+  opacity: 0.7;
 }
 
 .star {

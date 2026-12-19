@@ -3,7 +3,7 @@
 // answers a shared story link with 200 (it used to be the 404 page) and
 // the link shows that story's own title, line and cover in Messages. The
 // app still draws the page; only the <head> differs.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -83,5 +83,9 @@ writeFileSync(
   path.join(DIST, '404.html'),
   template.replace(SLOT, () => '<title>Fablewick</title>\n    <meta name="robots" content="noindex" />'),
 );
+
+// public/.gitignore is for public/ only. Copied along to the repo root it
+// would replace the root's own, which keeps private files out of git.
+rmSync(path.join(DIST, '.gitignore'), { force: true });
 
 console.log(`prerender: ${pages.length} pages and 404.html`);

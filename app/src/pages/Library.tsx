@@ -9,7 +9,7 @@ import Reveal from '../components/Reveal';
 import SiteFooter from '../components/SiteFooter';
 import StoryCard from '../components/StoryCard';
 import SupportRow from '../components/SupportRow';
-import { LANGUAGES, useLanguage } from '../context/LanguageContext';
+import { LANGUAGES, useLanguage, type LanguageCode } from '../context/LanguageContext';
 import { fablewickBooks, ramkabirBooks } from '../data';
 import { ui } from '../i18n/ui';
 import { leadStory } from '../stage/progress';
@@ -36,6 +36,13 @@ const STEPS = [
   },
   { title: 'Put it online', text: 'One file, one link, and it is shareable.' },
 ];
+
+// Ages in every language; the themes exist in English only.
+function note(book: (typeof fablewickBooks)[number], lang: LanguageCode): string | undefined {
+  const ages = book.ageRange && ui('ages', lang, { a: book.ageRange[0], b: book.ageRange[1] });
+  const themes = lang === 'en' ? book.themes.join(', ') : '';
+  return [ages, themes && themes[0].toUpperCase() + themes.slice(1)].filter(Boolean).join('. ') || undefined;
+}
 
 export default function Library() {
   const { lang, ramkabirLang, setLang } = useLanguage();
@@ -88,8 +95,8 @@ export default function Library() {
               <StoryCard
                 to={`/read/${book.slug}`}
                 title={book.i18n.titles[lang] ?? book.title}
-                line={book.i18n.ends[lang] ?? book.lesson}
-                note={book.ageRange ? ui('ages', lang, { a: book.ageRange[0], b: book.ageRange[1] }) : undefined}
+                line={lang === 'en' ? book.lesson : (book.i18n.ends[lang] ?? book.lesson)}
+                note={note(book, lang)}
                 cover={book.art.coverTrim}
                 coverLarge={book.art.coverTrim1600}
                 lead={i === 0 ? ui(lead.resumed ? 'continueReading' : 'tonight', lang) : undefined}

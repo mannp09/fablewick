@@ -82,6 +82,8 @@ def check_files():
                 except urllib.error.HTTPError as e:
                     check(f"{name}: preview picture loads", False, e.code)
         check(f"{name}: no noindex", "noindex" not in html)
+    if not LIVE:
+        check("build: no .gitignore to overwrite the repo's own", not (ROOT / "dist/.gitignore").exists())
     status, html = fetch("read/not-a-story/")
     check("unknown address: 404 that search engines skip", status == 404 and "noindex" in html, status)
 
@@ -123,7 +125,7 @@ SIDEWAYS = "document.documentElement.scrollWidth - document.documentElement.clie
 # Text that is cut off or spills out of its own box.
 SPILL = """() => [...document.querySelectorAll('h1,h2,h3,p,a,button,span')].filter(e => {
   const r = e.getBoundingClientRect();
-  if (!r.width || !r.height || !e.textContent.trim() || e.closest('.visually-hidden') || e.closest('.sky')) return false;
+  if (!r.width || !r.height || !e.textContent.trim() || e.closest('.visually-hidden') || e.closest('.sky') || e.closest('.heritage-strip')) return false;
   return r.left < -1 || r.right > innerWidth + 1;
 }).map(e => e.className + ':' + e.textContent.trim().slice(0, 30))"""
 
@@ -276,6 +278,8 @@ def check_moves(s):
     p.click(".stage-home")
     p.wait_for_selector(".shelf")
     p.wait_for_timeout(200)
+    s.check("closing a story puts the keyboard on its card",
+            p.evaluate("document.activeElement === document.querySelectorAll('.story')[7]"))
     s.check("closing a story returns to the same spot", abs(p.evaluate("scrollY") - before) < 3,
             [before, p.evaluate("scrollY")])
     s.open(p, "read/not-a-story/")
@@ -297,6 +301,9 @@ def check_moves(s):
     p.click(".bar-menu a >> nth=0")
     p.wait_for_selector(".hero-logo")
     s.check("phone: menu goes to the library and closes", p.locator(".bar-menu").count() == 0)
+    p.locator(".heritage-strip").scroll_into_view_if_needed()
+    strip = p.evaluate("(e => [e.scrollWidth > e.clientWidth, getComputedStyle(e).overflowY, e.children.length])(document.querySelector('.heritage-strip'))")
+    s.check("phone: five Ramkabir covers slide sideways only", strip == [True, "hidden", 5], strip)
     small = p.evaluate("""[...document.querySelectorAll('a,button')].filter(e => {
       const r = e.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 43.5) }).map(e => e.outerHTML.slice(0, 80))""")
     s.check("phone: every button is at least 44 tall and wide", not small, small[:3])
@@ -362,6 +369,8 @@ def check_reader(s):
     s.check("Begin opens page 1", p.inner_text(".stage-place p") == "1 of 5")
     s.check("keyboard focus moves to the page", p.evaluate("document.activeElement.classList.contains('leaf')"),
             p.evaluate("document.activeElement.outerHTML.slice(0,80)"))
+    ring = "getComputedStyle(document.querySelector('.leaf')).outlineStyle + getComputedStyle(document.querySelector('.glow-art-picture')).outlineStyle"
+    s.check("a page turn draws no ring", p.evaluate(ring) == "nonenone", p.evaluate(ring))
     p.keyboard.press("ArrowRight")
     s.check("right arrow turns on", p.inner_text(".stage-place p") == "2 of 5")
     p.keyboard.press("ArrowLeft")
@@ -401,12 +410,18 @@ def check_reader(s):
     s.check("cover offers the page you left", p.locator(".leaf-actions .btn").first.inner_text() == "Continue from page 3")
     p.locator(".leaf-actions .btn").first.click()
     s.check("and goes there", p.inner_text(".stage-place p") == "3 of 5")
+    p.click(".turn-next")
+    p.click(".dot >> nth=0")
+    s.check("the cover offers the latest page", p.locator(".leaf-actions .btn").first.inner_text() == "Continue from page 4")
+    p.locator(".leaf-actions .btn").first.click()
+    p.click(".turn-back")
     s.check("text size remembered", size() > first * 1.4)
     for _ in range(3):
         p.click(".turn-next")
     s.check("the end: says so", p.inner_text("h1") == "The End" and not p.is_visible(".turn-next"))
     p.click(".leaf-actions .btn >> nth=0")
     p.wait_for_function("!location.pathname.includes('quiet-bear')")
+    p.wait_for_selector(".leaf-cover:not(.leaf-ending)")
     s.check("next story opens at its cover", p.locator(".leaf-cover h1").count() == 1
             and p.locator(".leaf-actions .btn").count() == 1)
     s.open(p)
@@ -421,6 +436,11 @@ def check_reader(s):
             p.click(".tool-fullscreen")
             p.wait_for_function("document.fullscreenElement")
             s.check("full screen includes the stars", p.evaluate("document.fullscreenElement.contains(document.querySelector('.sky'))"))
+            p.click(".dot >> nth=-1")
+            p.click(".leaf-actions .btn >> nth=0")
+            p.wait_for_selector(".leaf-cover:not(.leaf-ending)")
+            p.wait_for_timeout(400)
+            s.check("the next story stays in full screen", p.evaluate("!!document.fullscreenElement"))
             p.click(".stage-home")
             p.wait_for_selector(".hero-logo")
             p.wait_for_function("!document.fullscreenElement")
@@ -465,6 +485,17 @@ def check_touch(s):
     box = p.locator(".options").bounding_box()
     s.check("reading options fit the phone", box["x"] >= 0 and box["x"] + box["width"] <= 390 and box["y"] + box["height"] <= 844, box)
     s.done(p, "touch")
+    for w in (320, 344, 360, 375, 390):
+        p = s.page(w, 640, touch=True)
+        for lang in ("en", "hi", "gu", "es", "fr"):
+            s.open(p)
+            p.evaluate("l => localStorage.setItem('fablewick.lang', l)", lang)
+            s.open(p, "read/the-quiet-bear/")
+            p.tap(".leaf-actions .btn >> nth=-1")
+            box = [p.locator(q).bounding_box() for q in (".turn-back", ".dots", ".turn-next")]
+            s.check(f"{w} {lang}: back, dots and next share the row", box[0]["x"] >= 8 and box[2]["x"] + box[2]["width"] <= w - 8
+                    and box[0]["x"] + box[0]["width"] <= box[1]["x"] + 1 and box[1]["x"] + box[1]["width"] <= box[2]["x"] + 1 and box[1]["width"] >= 140, box)
+        s.done(p, f"{w} bottom row")
     p = s.page(667, 375, touch=True)
     s.open(p, "heritage/read/the-foot-that-said-ram/")
     p.tap(".tool-aa")

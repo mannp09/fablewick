@@ -67,10 +67,8 @@ export default function StoryStage(props: StoryStageProps) {
   const navigate = useNavigate();
   const last = pages.length + 1;
   const [page, setPage] = useState(0);
-  const [resume] = useState(() => {
-    const saved = readProgress(shelf, slug);
-    return saved !== null && saved <= pages.length ? saved : null;
-  });
+  const saved = page === 0 ? readProgress(shelf, slug) : null;
+  const resume = saved !== null && saved <= pages.length ? saved : null;
   const [textSize, setTextSize] = useState(readTextSize);
   const [optionsOpen, setOptionsOpen] = useState(false);
 
@@ -115,12 +113,22 @@ export default function StoryStage(props: StoryStageProps) {
     else if (page === last) clearProgress(shelf, slug);
   }, [shelf, slug, page, last]);
 
-  // The button just pressed can leave with its page (Begin, the last Next).
-  // Keyboard focus then moves to the new page instead of being dropped.
+  // The button just pressed can leave with its page (Begin, the last Next,
+  // Back to the cover). Keyboard focus then moves to the new page instead
+  // of being dropped.
   const view = useRef<HTMLDivElement>(null);
+  const turned = useRef(false);
   useEffect(() => {
-    if (page === 0 || (document.activeElement && document.activeElement !== document.body)) return;
-    view.current?.querySelector<HTMLElement>('.leaf')?.focus({ preventScroll: true });
+    if (!turned.current) {
+      turned.current = page !== 0;
+      if (page === 0) return;
+    }
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const leaf = view.current?.querySelector<HTMLElement>('.leaf');
+    if (!leaf) return;
+    leaf.dataset.quiet = '';
+    leaf.addEventListener('blur', () => delete leaf.dataset.quiet, { once: true });
+    leaf.focus({ preventScroll: true });
   }, [page]);
 
   // Fetch the next picture early so a page turn never waits for it.
@@ -253,7 +261,7 @@ export default function StoryStage(props: StoryStageProps) {
         onPointerCancel={swipe.onPointerCancel}
       >
         {page === 0 && (
-          <div className="leaf leaf-cover" key="cover">
+          <div className="leaf leaf-cover" key="cover" tabIndex={-1}>
             <GlowArt src={props.cover} />
             <div className="leaf-words">
               {props.kicker && <p className="leaf-kicker">{props.kicker}</p>}

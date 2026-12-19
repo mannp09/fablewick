@@ -221,8 +221,42 @@ section[id] {
   font-size: 16px;
   color: var(--text-2);
 }
+/* On a phone the five covers slide sideways, and only sideways. */
 .heritage-strip {
+  display: flex;
+  gap: 14px;
+  margin: 10px calc(-1 * var(--gutter)) 0;
+  padding: 10px var(--gutter);
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: var(--gutter);
+  scrollbar-width: none;
+}
+.heritage-strip::-webkit-scrollbar {
   display: none;
+}
+.heritage-strip > * {
+  flex: 0 0 min(62%, 260px);
+  scroll-snap-align: start;
+}
+.heritage-strip a {
+  display: block;
+  border-radius: 18px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.heritage-cover {
+  display: block;
+  margin-bottom: 10px;
+  border-radius: 18px;
+  transition: box-shadow 0.5s ease;
+}
+.heritage-cover img {
+  width: 100%;
+  height: auto;
+  border-radius: 18px;
 }
 @media (min-width: 735px) {
   .heritage-words {
@@ -243,25 +277,9 @@ section[id] {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 20px;
-    margin-top: 20px;
-  }
-  .heritage-strip a {
-    display: block;
-    border-radius: 18px;
-    font-size: 16px;
-    font-weight: 600;
-    line-height: 1.3;
-  }
-  .heritage-cover {
-    display: block;
-    margin-bottom: 10px;
-    border-radius: 18px;
-    transition: box-shadow 0.5s ease;
-  }
-  .heritage-cover img {
-    width: 100%;
-    height: auto;
-    border-radius: 18px;
+    margin: 20px 0 0;
+    padding: 0;
+    overflow: visible;
   }
   .heritage-strip a:hover .heritage-cover {
     box-shadow: var(--glow);

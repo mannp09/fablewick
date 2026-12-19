@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
 // Full screen takes the whole page rather than the story alone, so the
-// stars behind it come along. Closing the story closes full screen.
+// stars behind it come along. The next story stays in it; leaving the
+// stories closes it (ScrollManager).
 // iPhone Safari has no full screen for a page, so `supported` lets the
 // reader leave the button out there instead of showing one that does nothing.
 export function useFullscreen() {
@@ -11,10 +12,7 @@ export function useFullscreen() {
   useEffect(() => {
     const onChange = () => setIsFullscreen(document.fullscreenElement !== null);
     document.addEventListener('fullscreenchange', onChange);
-    return () => {
-      document.removeEventListener('fullscreenchange', onChange);
-      if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined);
-    };
+    return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
 
   const toggle = useCallback(() => {
