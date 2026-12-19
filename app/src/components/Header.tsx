@@ -1,138 +1,104 @@
-import { useEffect, useState, type MouseEvent } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
-import { LANGUAGES, useLanguage } from '../context/LanguageContext';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import mark from '../assets/brand/mark.webp';
+import { LANGUAGES, RAMKABIR_LANGUAGE_CODES, useLanguage, type LanguageCode } from '../context/LanguageContext';
+import { ui } from '../i18n/ui';
+import { IconGlobe } from './icons';
+import LanguageList from './LanguageList';
+import { useDismiss } from './useDismiss';
 import './Header.css';
 
-// Static file, synced by scripts/sync-data.mjs from the repo's src/assets/
-// into public/brand/, so it is referenced by URL rather than imported.
-const markUrl = '/fablewick/brand/fablewick-mark.png';
-
-const LINKS = [
-  { to: '/', label: 'Library', end: true },
-  { to: '/heritage', label: 'Heritage', end: false },
-  { to: '/#about', label: 'About', end: false, isAbout: true },
-];
-
-// The five site languages narrow per route: the Heritage edition only
-// ever shipped en/hi/gu (see docs/v2-plan-2026-09-04.md, Rulings ->
-// Levels), so its pages (and its reader) offer just those three; the
-// Fablewick reader has its own in-stage language control, so the header
-// row would just be a second, redundant control there and is hidden;
-// everywhere else (the library) offers all five.
-const HERITAGE_CODES = new Set(['en', 'hi', 'gu']);
-
+// The bar on the library and Ramkabir pages. Stories have their own bar,
+// so this one steps aside there.
 export default function Header() {
-  const { lang, setLang } = useLanguage();
-  const location = useLocation();
-  const [menuOpen, setMenuOpen] = useState(false);
+  const { lang: siteLang, ramkabirLang, setLang } = useLanguage();
+  const { pathname, hash } = useLocation();
+  const [open, setOpen] = useState<'menu' | 'language' | null>(null);
+  const root = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const languageButton = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(null), []);
 
-  const isReaderRoute = location.pathname.startsWith('/read/');
-  const isHeritageRoute = location.pathname.startsWith('/heritage');
-  const visibleLanguages = isReaderRoute
-    ? []
-    : isHeritageRoute
-      ? LANGUAGES.filter((l) => HERITAGE_CODES.has(l.code))
-      : LANGUAGES;
+  useDismiss(open !== null, close, root, open === 'menu' ? menuButton : languageButton);
+  useEffect(() => setOpen(null), [pathname, hash]);
 
-  useEffect(() => {
-    setMenuOpen(false);
-  }, [location.pathname]);
+  if (/(^|\/)read\//.test(pathname)) return null;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  const goToAbout = (e: MouseEvent) => {
-    if (location.pathname === '/') {
-      e.preventDefault();
-      document.getElementById('about')?.scrollIntoView({ behavior: 'smooth' });
-    }
-    setMenuOpen(false);
+  const onRamkabir = pathname.startsWith('/heritage');
+  const lang = onRamkabir ? ramkabirLang : siteLang;
+  const languageName = LANGUAGES.find((l) => l.code === lang)?.label;
+  const links = [
+    { to: '/', text: ui('library', lang), current: pathname === '/' && hash !== '#about' },
+    { to: '/heritage', text: ui('ramkabir', lang), current: onRamkabir },
+    { to: '/#about', text: ui('about', lang), current: pathname === '/' && hash === '#about' },
+  ];
+  const renderLinks = () =>
+    links.map((l) => (
+      <Link key={l.to} to={l.to} aria-current={l.current ? 'page' : undefined} onClick={close}>
+        {l.text}
+      </Link>
+    ));
+  const pick = (code: LanguageCode) => {
+    setLang(code);
+    close();
+    languageButton.current?.focus();
   };
 
-  const renderLinks = (onClick?: () => void) =>
-    LINKS.map((link) =>
-      link.isAbout ? (
-        <a key={link.to} href={link.to} onClick={goToAbout} className={location.hash === '#about' ? 'active' : ''}>
-          {link.label}
-        </a>
-      ) : (
-        <NavLink
-          key={link.to}
-          to={link.to}
-          end={link.end}
-          onClick={onClick}
-          className={({ isActive }) => (isActive ? 'active' : '')}
-        >
-          {link.label}
-        </NavLink>
-      ),
-    );
-
   return (
-    <header className="site-header">
-      <div className="site-header-inner">
-        <NavLink to="/" className="mark" end>
-          <img className="mark-glyph" src={markUrl} alt="" width={28} height={28} />
+    <header className="bar" ref={root}>
+      <div className="bar-inner wrap">
+        <Link to="/" className="bar-mark" onClick={close} lang="en">
+          <img src={mark} alt="" width={30} height={26} />
           Fablewick
-        </NavLink>
+        </Link>
 
-        <nav className="site-nav" aria-label="Primary">
+        <nav className="bar-nav" aria-label="Fablewick">
           {renderLinks()}
         </nav>
 
-        {visibleLanguages.length > 0 && (
-          <div className="lang-chips" role="group" aria-label="Story language">
-            {visibleLanguages.map((l) => (
-              <button
-                key={l.code}
-                type="button"
-                className="lang-chip"
-                aria-pressed={l.code === lang}
-                onClick={() => setLang(l.code)}
-              >
-                {l.short}
-              </button>
-            ))}
-          </div>
-        )}
+        <div className="bar-language">
+          <button
+            ref={languageButton}
+            type="button"
+            className="bar-button"
+            aria-expanded={open === 'language'}
+            aria-controls="language-menu"
+            aria-label={`${ui('language', lang)}: ${languageName}`}
+            onClick={() => setOpen((o) => (o === 'language' ? null : 'language'))}
+          >
+            <IconGlobe size={18} />
+            <span>{languageName}</span>
+          </button>
+          {open === 'language' && (
+            <div className="bar-popover" id="language-menu">
+              <LanguageList
+                codes={onRamkabir ? RAMKABIR_LANGUAGE_CODES : undefined}
+                lang={lang}
+                label={ui('language', lang)}
+                onChange={pick}
+              />
+            </div>
+          )}
+        </div>
 
         <button
-          className="menu-toggle"
+          ref={menuButton}
           type="button"
-          aria-label="Toggle menu"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((v) => !v)}
+          className="bar-menu-button"
+          aria-label={ui('menu', lang)}
+          aria-expanded={open === 'menu'}
+          aria-controls="site-menu"
+          onClick={() => setOpen((o) => (o === 'menu' ? null : 'menu'))}
         >
+          <span />
           <span />
         </button>
       </div>
 
-      {menuOpen && (
-        <div className="menu-sheet">
-          <nav className="menu-sheet-nav" aria-label="Primary, mobile">
-            {renderLinks(() => setMenuOpen(false))}
-          </nav>
-          {visibleLanguages.length > 0 && (
-            <div className="menu-sheet-langs" role="group" aria-label="Story language">
-              {visibleLanguages.map((l) => (
-                <button
-                  key={l.code}
-                  type="button"
-                  className="lang-chip"
-                  aria-pressed={l.code === lang}
-                  onClick={() => setLang(l.code)}
-                >
-                  {l.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+      {open === 'menu' && (
+        <nav className="bar-menu" id="site-menu" aria-label={ui('menu', lang)}>
+          {renderLinks()}
+        </nav>
       )}
     </header>
   );

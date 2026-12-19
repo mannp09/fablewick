@@ -1,1052 +1,582 @@
 """
-Wave 1a scaffold verification. Serves dist/ on 127.0.0.1:8794 (mounted at
-/fablewick/, matching vite.config.ts's base and how GitHub Pages will
-actually serve it) and runs Playwright checks against every route:
+Checks the built site (dist/) the way visitors meet it: served like GitHub
+Pages by serve_like_pages.py, in Chromium and in WebKit (Safari's engine).
 
-  a. the route renders (page title present, no Playwright navigation error)
-  b. no console errors fire while the route is open
-  c. Fraunces, Lora and Outfit are all present in document.fonts once
-     the webfont link finishes loading
-  d. no horizontal scroll at 390px wide (documentElement.scrollWidth
-     stays within the viewport)
+    npm run build && python verify.py            both engines
+    python verify.py chromium                    one engine
+    python verify.py --live                      the live site instead of dist/
 
-Also screenshots every route at 1440x900 and 390x844 into _shots/ (same
-routes and viewports as shots.py, so this is the one file to run for a
-pass/fail plus the visual record together).
-
-Modelled on mann-landing-v3's verify.py (claude-workspace/1-Projects/
-mann-landing-v3/verify.py). Requires: pip install playwright &&
-playwright install chromium.
+Covers every page at every width, both readers end to end, language and
+reading level, progress, keyboard and touch, the sky, and contrast.
+Requires: pip install playwright pillow && playwright install chromium webkit
 """
-import http.server
+import io
 import json
-import socketserver
-import subprocess
+import re
 import sys
-import threading
-import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
+from PIL import Image
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import sync_playwright
 
-# The library page and the reader both print Hindi/Gujarati story text in
-# check details (language-switch checks). Windows' default console
-# codepage (cp1252) can't encode Devanagari/Gujarati, which crashes a
-# plain print() - reconfigure stdout to UTF-8 once, up front, so any
-# check() detail prints regardless of script.
-try:
-    sys.stdout.reconfigure(encoding="utf-8")
-except Exception:
-    pass
+import serve_like_pages
+
+sys.stdout.reconfigure(encoding="utf-8")
 
 ROOT = Path(__file__).parent
-DIST = ROOT / "dist"
-SHOTS = ROOT / "_shots"
-PORT = 8794
-BASE = f"http://127.0.0.1:{PORT}/fablewick/"
-VIEWPORTS = {"desktop": (1440, 900), "mobile": (390, 844)}
+PORT = 8794 + ("webkit" in sys.argv)  # so the two engines can run side by side
+LIVE = "--live" in sys.argv
+BASE = "https://mannp09.github.io/fablewick/" if LIVE else f"http://127.0.0.1:{PORT}/fablewick/"
+ENGINES = [a for a in sys.argv[1:] if a in ("chromium", "webkit")] or ["chromium", "webkit"]
 
-ROUTES = {
-    "library": "",
-    "reader": "read/pip-and-the-lost-cloud",
-    "heritage": "heritage",
-    "heritage-reader": "heritage/read/dry-banyan-twig",
-}
+BOOKS = json.loads((ROOT / "src/data/fablewick.json").read_text(encoding="utf-8"))
+RAMKABIR = json.loads((ROOT / "src/data/ramkabir.json").read_text(encoding="utf-8"))
+ROUTES = ["", "heritage/"]
+ROUTES += [f"read/{b['slug']}/" for b in BOOKS]
+ROUTES += [f"heritage/read/{b['slug']}/" for b in RAMKABIR]
+WIDTHS = [(320, 640), (375, 667), (390, 844), (430, 932), (768, 1024), (844, 390), (1024, 768), (1180, 820),
+          (1440, 900), (1920, 1080), (2560, 1440)]
+DEVANAGARI = re.compile(r"[\u0900-\u097f]")
+GUJARATI = re.compile(r"[\u0a80-\u0aff]")
 
-REQUIRED_FONTS = ["Manrope"]
-
-# Mann's ruling 2026-09-04: one font, no italic anywhere, and the retired
-# Google fonts must never come back - not even loaded and unused.
-FORBIDDEN_FONTS = ["Fraunces", "Lora", "Outfit"]
-FORBIDDEN_TEXT = ["Free forever", "No accounts"]
-
-results = []
-
-
-def settle_reveals(page, viewport_height):
-    """Scroll-triggered content (Reveal, a fade-up on IntersectionObserver)
-    never fires for anything below the fold unless the page is actually
-    scrolled - a full-page screenshot does not scroll it into view on its
-    own, it only stitches whatever has already rendered. Walk down the
-    document a viewport-height at a time (half a viewport of overlap, so
-    nothing between two steps skips the visible area entirely - a fixed
-    step count broke this on the much taller mobile stack, whose full
-    height is several viewports), waiting for each to settle, so every
-    Reveal has passed through the viewport at least once before the real
-    checks/screenshot below. Same technique mann-landing-v3's shots.py
-    uses (scroll_into_view_if_needed per section before its full shot).
-    """
-    height = page.evaluate("document.documentElement.scrollHeight")
-    step = max(viewport_height // 2, 1)
-    y = 0
-    while y < height:
-        page.evaluate(f"window.scrollTo(0, {y})")
-        page.wait_for_timeout(110)
-        y += step
-    page.evaluate(f"window.scrollTo(0, {height})")
-    page.wait_for_timeout(110)
-    page.evaluate("window.scrollTo(0, 0)")
-    page.wait_for_timeout(200)
+passed, failed = 0, []
 
 
 def check(name, ok, detail=""):
-    results.append((name, ok, detail))
-    print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f" - {detail}" if detail else ""))
-
-
-def build():
-    subprocess.run(["npm", "run", "build"], cwd=ROOT, check=True, shell=True)
-
-
-def serve():
-    # SPA fallback: react-router's BrowserRouter needs every client route
-    # (/read/:slug etc.) to resolve to the same index.html on a direct
-    # navigation, since dist/ only ever contains one HTML file. GitHub
-    # Pages needs its own 404.html rewrite trick for this in production
-    # (a "ship" wave concern); this local server just serves index.html
-    # for anything that isn't a real file, so the checks below exercise
-    # the app the way a client-side navigation would.
-    class Handler(http.server.SimpleHTTPRequestHandler):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, directory=str(DIST), **kwargs)
-
-        def translate_path(self, path):
-            if path.startswith("/fablewick/"):
-                path = path[len("/fablewick"):]
-            elif path == "/fablewick":
-                path = "/"
-            translated = super().translate_path(path)
-            if not Path(translated).is_file():
-                return str(DIST / "index.html")
-            return translated
-
-        def log_message(self, *args):
-            pass  # keep the check output readable
-
-    class Server(socketserver.TCPServer):
-        # Without this, a re-run right after a previous one can hit
-        # WinError 10048 ("only one usage of each socket address") while
-        # the prior socket sits in TIME_WAIT, even though nothing is
-        # still listening on the port.
-        allow_reuse_address = True
-
-    httpd = Server(("127.0.0.1", PORT), Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    return httpd
-
-
-def run_checks_and_shots():
-    SHOTS.mkdir(exist_ok=True)
-    files = []
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-
-        for route_name, route_path in ROUTES.items():
-            for viewport_name, (width, height) in VIEWPORTS.items():
-                page = browser.new_page(viewport={"width": width, "height": height})
-                console_errors = []
-                page.on(
-                    "console",
-                    lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
-                )
-                page.on("pageerror", lambda exc: console_errors.append(str(exc)))
-
-                nav_ok = True
-                nav_detail = ""
-                try:
-                    page.goto(BASE + route_path, wait_until="networkidle", timeout=15000)
-                except Exception as exc:  # noqa: BLE001 - report, don't crash the run
-                    nav_ok = False
-                    nav_detail = str(exc)
-                check(f"{route_name}/{viewport_name}: route renders", nav_ok, nav_detail)
-
-                if nav_ok:
-                    page.wait_for_timeout(500)  # let webfonts settle
-                    settle_reveals(page, height)
-
-                    check(
-                        f"{route_name}/{viewport_name}: no console errors",
-                        len(console_errors) == 0,
-                        "; ".join(console_errors[:3]),
-                    )
-
-                    try:
-                        page.evaluate("document.fonts.ready")
-                    except Exception:
-                        pass
-                    loaded_fonts = page.evaluate(
-                        "() => Array.from(document.fonts).map((f) => f.family)"
-                    )
-                    missing = [
-                        f for f in REQUIRED_FONTS
-                        if not any(f in family for family in loaded_fonts)
-                    ]
-                    check(
-                        f"{route_name}/{viewport_name}: fonts loaded ({', '.join(REQUIRED_FONTS)})",
-                        len(missing) == 0,
-                        f"missing: {missing}" if missing else "",
-                    )
-
-                    # Mann's ruling 2026-09-04: the retired Google fonts
-                    # must never be in document.fonts, loaded or not -
-                    # not just absent from the rendered text.
-                    forbidden_present = [
-                        f for f in FORBIDDEN_FONTS
-                        if any(f in family for family in loaded_fonts)
-                    ]
-                    check(
-                        f"{route_name}/{viewport_name}: document.fonts carries none of Fraunces/Lora/Outfit",
-                        len(forbidden_present) == 0,
-                        f"present: {forbidden_present}" if forbidden_present else "",
-                    )
-
-                    italic_count = page.evaluate(
-                        "() => Array.from(document.querySelectorAll('*'))"
-                        ".filter(el => getComputedStyle(el).fontStyle === 'italic').length"
-                    )
-                    check(
-                        f"{route_name}/{viewport_name}: no element has computed font-style italic",
-                        italic_count == 0,
-                        f"italic_count={italic_count}",
-                    )
-
-                    visible_text = page.inner_text("body")
-                    found_forbidden_text = [t for t in FORBIDDEN_TEXT if t in visible_text]
-                    check(
-                        f"{route_name}/{viewport_name}: no 'Free forever' / 'No accounts' text on the page",
-                        len(found_forbidden_text) == 0,
-                        f"found: {found_forbidden_text}" if found_forbidden_text else "",
-                    )
-
-                    if viewport_name == "mobile":
-                        scroll_width = page.evaluate("document.documentElement.scrollWidth")
-                        check(
-                            f"{route_name}/{viewport_name}: no horizontal scroll at 390",
-                            scroll_width <= width + 1,
-                            f"scrollWidth={scroll_width}, viewport={width}",
-                        )
-
-                    path = SHOTS / f"{route_name}-{viewport_name}.png"
-                    page.screenshot(path=str(path), full_page=True)
-                    files.append(path)
-
-                page.close()
-        browser.close()
-    return files
-
-
-def check_library_page():
-    """Wave-2 library page checks: the 11 book cards, the Heritage
-    preview card, the About section content, and the language chip
-    actually switching a card's blurb. Runs once at desktop width - these
-    are content/wiring checks, not layout checks (those are covered per
-    viewport above).
-    """
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(BASE, wait_until="networkidle", timeout=15000)
-        page.wait_for_timeout(500)
-
-        cards = page.locator(".book-card")
-        check("library: 11 book cards present", cards.count() == 11, f"found {cards.count()}")
-
-        cover_widths = page.eval_on_selector_all(
-            ".book-card-media img", "els => els.map(e => e.naturalWidth)"
-        )
-        check(
-            "library: every card cover image loaded (naturalWidth > 0)",
-            len(cover_widths) == 11 and all(w > 0 for w in cover_widths),
-            f"widths={cover_widths}",
-        )
-
-        hrefs = page.eval_on_selector_all(".book-card", "els => els.map(e => e.getAttribute('href'))")
-        check(
-            "library: every card links to /read/<slug>",
-            all(h and h.startswith("/fablewick/read/") for h in hrefs),
-            f"hrefs={hrefs}",
-        )
-
-        heritage_href = page.eval_on_selector(".heritage-card-copy", "el => el.getAttribute('href')")
-        check(
-            "library: Heritage card links to /heritage",
-            heritage_href == "/fablewick/heritage",
-            f"href={heritage_href}",
-        )
-
-        # wave-5 residual: the Heritage card's five thumbnails were too
-        # small for the room they had, and weren't individually
-        # clickable (the whole card was one <a>). Each one is now its
-        # own link to its Heritage reader.
-        strip_hrefs = page.eval_on_selector_all(
-            ".heritage-strip-item", "els => els.map(e => e.getAttribute('href'))"
-        )
-        check(
-            "library: Heritage strip has 5 links, each to /heritage/read/<slug>",
-            len(strip_hrefs) == 5 and all(h and h.startswith("/fablewick/heritage/read/") for h in strip_hrefs),
-            f"hrefs={strip_hrefs}",
-        )
-
-        about = page.locator("#about")
-        check(
-            "library: About has the headshot",
-            about.locator(".about-headshot").count() == 1,
-        )
-        check(
-            "library: About links to mann.rodeo",
-            about.locator("a[href='https://mann.rodeo']").count() == 1,
-        )
-        check(
-            "library: About has all 4 SOP steps",
-            about.locator(".sop-step").count() == 4,
-            f"found {about.locator('.sop-step').count()}",
-        )
-        support_text = about.locator(".support-block").inner_text()
-        check(
-            "library: About shows both support handles",
-            "@youngceltic18" in support_text and "732-491-3448" in support_text,
-            support_text,
-        )
-
-        # wave-5 residual: the Copy buttons sat at the row's far edge,
-        # orphaned from the chip they copy. Each Copy button now sits
-        # right after its chip - assert the gap is small, not "at the
-        # end of a wide flex row" (which margin-left:auto used to do).
-        gaps = page.eval_on_selector_all(
-            ".support-row",
-            "rows => rows.map(row => { "
-            "const chip = row.querySelector('.support-chip'); "
-            "const btn = row.querySelector('.support-copy'); "
-            "if (!chip || !btn) return null; "
-            "return btn.getBoundingClientRect().left - chip.getBoundingClientRect().right; })",
-        )
-        check(
-            "library: every support row's Copy button sits within 24px of its chip",
-            len(gaps) > 0 and all(g is not None and 0 <= g <= 24 for g in gaps),
-            f"gaps={gaps}",
-        )
-
-        first_title_before = page.locator(".book-card-title").first.inner_text()
-        page.get_by_role("button", name="हिन्दी").first.click()
-        page.wait_for_timeout(200)
-        first_title_after = page.locator(".book-card-title").first.inner_text()
-        check(
-            "library: Hindi language chip switches a card's title",
-            first_title_after != first_title_before,
-            f"before={first_title_before!r} after={first_title_after!r}",
-        )
-
-        page.close()
-        browser.close()
-
-
-# ── wave 6: About section contact buttons ──────────────────────────────
-
-
-def check_about_actions():
-    """Wave 6: the About section's underlined mann.rodeo text link is now
-    a row of three Button components (mann.rodeo, Email, LinkedIn). Checks
-    the row's shape and hrefs at desktop, that the raw email address never
-    appears as visible page text at either viewport, and that the row
-    collapses into a full-width vertical stack at 390px - measured
-    against the copy column's own actual rendered width, since that
-    column has no hardcoded width of its own.
-    """
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(BASE, wait_until="networkidle", timeout=15000)
-        page.wait_for_timeout(400)
-
-        actions = page.locator("#about .about-actions")
-        check("about-actions: row present", actions.count() == 1)
-
-        children = actions.locator("> *")
-        check(
-            "about-actions: exactly 3 direct children",
-            children.count() == 3,
-            f"found {children.count()}",
-        )
-
-        # Wave "Email button" (2026-09-05): the Email action is now a real
-        # <button> (copies the address, flips its own label, then opens
-        # mail) rather than an <a href="mailto:...">, so this row is no
-        # longer all-anchors - select both tags and check the middle one
-        # by tag instead of by href.
-        tags = page.eval_on_selector_all(
-            "#about .about-actions > a, #about .about-actions > button",
-            "els => els.map(e => ({tag: e.tagName, href: e.getAttribute('href')}))",
-        )
-        check(
-            "about-actions: mann.rodeo anchor, Email button, linkedin anchor in order",
-            len(tags) == 3
-            and tags[0]["tag"] == "A"
-            and tags[0]["href"].startswith("https://mann.rodeo")
-            and tags[1]["tag"] == "BUTTON"
-            and tags[2]["tag"] == "A"
-            and tags[2]["href"].startswith("https://www.linkedin.com/"),
-            f"tags={tags}",
-        )
-
-        min_heights = page.eval_on_selector_all(
-            "#about .about-actions > a, #about .about-actions > button",
-            "els => els.map(e => parseFloat(getComputedStyle(e).minHeight))",
-        )
-        check(
-            "about-actions: every button's computed min-height is at least 44px",
-            len(min_heights) == 3 and all(h >= 44 for h in min_heights),
-            f"min_heights={min_heights}",
-        )
-
-        desktop_text = page.inner_text("body")
-        check(
-            "about-actions: the raw email never appears as visible page text (desktop)",
-            "mann09patel@gmail.com" not in desktop_text,
-        )
-
-        # ---- Email button: copies to clipboard, flips its label, then
-        # opens mail (intercepted via window.__openMail so the test page
-        # never actually navigates) ----
-        page.context.grant_permissions(["clipboard-read", "clipboard-write"])
-        page.evaluate("() => { window.__openMail = (href) => { window.__lastMailHref = href; }; }")
-        SHOTS.mkdir(exist_ok=True)
-        page.screenshot(path=str(SHOTS / "wave-email-fablewick-before.png"))
-
-        email_button = page.locator("#about .about-actions > button")
-        email_button.click()
-        label_after_click = None
-        for _ in range(6):
-            label_after_click = email_button.inner_text().strip()
-            if label_after_click == "Copied":
-                break
-            page.wait_for_timeout(50)
-        check(
-            "Email button: label reads Copied within 300ms of the click",
-            label_after_click == "Copied",
-            f"label={label_after_click}",
-        )
-
-        clipboard_text = page.evaluate("() => navigator.clipboard.readText()")
-        check(
-            "Email button: clipboard holds the address after the click",
-            clipboard_text == "mann09patel@gmail.com",
-            f"clipboard={clipboard_text}",
-        )
-
-        mail_href = page.evaluate("() => window.__lastMailHref")
-        check(
-            "Email button: still opens mailto (intercepted) after the copy",
-            mail_href == "mailto:mann09patel@gmail.com",
-            f"mail_href={mail_href}",
-        )
-
-        text_after_click = page.inner_text("body")
-        check(
-            "about-actions: the raw email still never appears as visible page text after the click",
-            "mann09patel@gmail.com" not in text_after_click,
-        )
-
-        page.wait_for_timeout(1000)
-        page.screenshot(path=str(SHOTS / "wave-email-fablewick-after.png"))
-
-        page.close()
-
-        mobile = browser.new_page(viewport={"width": 390, "height": 844})
-        mobile.goto(BASE, wait_until="networkidle", timeout=15000)
-        mobile.wait_for_timeout(400)
-        settle_reveals(mobile, 844)
-
-        mobile_text = mobile.inner_text("body")
-        check(
-            "about-actions: the raw email never appears as visible page text (390px)",
-            "mann09patel@gmail.com" not in mobile_text,
-        )
-
-        layout = mobile.evaluate(
-            """() => {
-                const copy = document.querySelector('#about .about-copy');
-                const btns = Array.from(document.querySelectorAll('#about .about-actions > a, #about .about-actions > button'));
-                const copyWidth = copy.getBoundingClientRect().width;
-                const tops = btns.map(b => b.getBoundingClientRect().top);
-                const widths = btns.map(b => b.getBoundingClientRect().width);
-                const stacked = tops[0] < tops[1] && tops[1] < tops[2];
-                return { copyWidth, widths, stacked };
-            }"""
-        )
-        check(
-            "about-actions: the 3 buttons stack vertically at 390px",
-            layout["stacked"],
-            f"layout={layout}",
-        )
-        check(
-            "about-actions: each stacked button's width is within 4px of the copy column's width",
-            len(layout["widths"]) == 3 and all(abs(w - layout["copyWidth"]) <= 4 for w in layout["widths"]),
-            f"copyWidth={layout['copyWidth']} widths={layout['widths']}",
-        )
-
-        mobile.close()
-        browser.close()
-
-
-# ── wave 3: the reader (/read/:slug) ──────────────────────────────────
-# Separate from run_checks_and_shots() above (which only ever loads a
-# route's default, page-0 state): the reader has real interaction to
-# verify - page turns, language switching, the responsive spread/stack
-# layout swap - so it drives one page through several states rather
-# than just loading and screenshotting it once.
-READER_SLUG = "the-quiet-bear"
-
-
-def reader_book_meta(slug):
-    # Read straight from the synced data file rather than hand-typing
-    # this book's page count - sync-data.mjs already measured it once.
-    data = json.loads((ROOT / "src/data/fablewick.json").read_text(encoding="utf-8"))
-    return next(b for b in data if b["slug"] == slug)
-
-
-def grid_track_count(page, selector):
-    # Passed as a JS function + arg (rather than interpolated into the
-    # source string) so the selector never has to survive two rounds of
-    # escaping - Python's f-string braces, then Playwright's own eval.
-    return page.evaluate(
-        """(sel) => {
-            const el = document.querySelector(sel);
-            if (!el) return 0;
-            return getComputedStyle(el).gridTemplateColumns.trim().split(/\\s+/).length;
-        }""",
-        selector,
-    )
-
-
-def check_reader_page():
-    SHOTS.mkdir(exist_ok=True)
-    book = reader_book_meta(READER_SLUG)
-    content_count = book["pageCounts"]["en"]
-    expected_dots = content_count + 2  # cover + content pages + end
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-
-        # ── desktop pass: 1440x900 - spread layout, nav, language, controls
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
-        console_errors = []
-        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
-        page.on("pageerror", lambda exc: console_errors.append(str(exc)))
-
-        page.goto(BASE + f"read/{READER_SLUG}", wait_until="networkidle", timeout=15000)
-        page.wait_for_timeout(400)
-
-        def counter_text():
-            return page.evaluate(
-                "document.querySelector('.reader-page-counter')?.textContent ?? ''"
-            )
-
-        cover_loaded = page.evaluate(
-            "() => { const img = document.querySelector('.reader-cover-img'); "
-            "return !!img && img.complete && img.naturalWidth > 0; }"
-        )
-        check("reader: page 0 shows the cover art loaded", cover_loaded)
-        check("reader: cover counter reads 'Cover'", counter_text() == "Cover", counter_text())
-
-        dots_count = page.evaluate("document.querySelectorAll('.reader-dot').length")
-        check(
-            "reader: dots count equals content pages plus cover and end",
-            dots_count == expected_dots,
-            f"dots={dots_count}, expected={expected_dots}",
-        )
-
-        page.screenshot(path=str(SHOTS / "reader-detail-cover-desktop.png"))
-
-        page.click(".reader-nav-next")
-        page.wait_for_timeout(350)
-        check(
-            "reader: Next advances the counter",
-            counter_text() == f"1 of {content_count}",
-            counter_text(),
-        )
-
-        page.keyboard.press("ArrowRight")
-        page.wait_for_timeout(350)
-        check(
-            "reader: ArrowRight advances the counter",
-            counter_text() == f"2 of {content_count}",
-            counter_text(),
-        )
-
-        tracks_desktop = grid_track_count(page, ".reader-book")
-        check(
-            "reader: spread layout (two columns) active at 1440",
-            tracks_desktop == 2,
-            f"tracks={tracks_desktop}",
-        )
-
-        page.screenshot(path=str(SHOTS / "reader-detail-spread-desktop.png"))
-
-        english_text = page.evaluate("document.querySelector('.reader-text')?.textContent ?? ''")
-        page.click(".reader-lang-btn")
-        page.wait_for_timeout(150)
-        page.click("button.reader-lang-option:has-text('Hindi')")
-        page.wait_for_timeout(300)
-        hindi_text = page.evaluate("document.querySelector('.reader-text')?.textContent ?? ''")
-        has_devanagari = page.evaluate(f"/[\\u0900-\\u097F]/.test({json.dumps(hindi_text)})")
-        check(
-            "reader: language control switches the page text (Hindi string appears)",
-            has_devanagari and hindi_text != english_text,
-            hindi_text[:40],
-        )
-
-        fullscreen_btn_count = page.evaluate(
-            "document.querySelectorAll('.reader-fullscreen-btn').length"
-        )
-        check("reader: fullscreen button exists", fullscreen_btn_count == 1)
-
-        # Chrome strings (nav labels, the library/back link) come from
-        # per-book i18n JSON that already carries its own arrow/dash -
-        # stripChromeDecoration() is supposed to strip it at render time
-        # so the button never draws two arrows or a bare dash next to
-        # the one arrow icon the UI itself always draws.
-        arrow_chars = "←‹→›➜"
-        nav_button_texts = {
-            sel: page.evaluate(f"document.querySelector('{sel}')?.textContent ?? ''")
-            for sel in (".reader-back-link", ".reader-nav-prev", ".reader-nav-next")
-        }
-        double_arrow = {
-            sel: text
-            for sel, text in nav_button_texts.items()
-            if sum(1 for ch in text if ch in arrow_chars) > 1
-        }
-        check(
-            "reader: no button text contains two arrows",
-            len(double_arrow) == 0,
-            f"{double_arrow}" if double_arrow else "",
-        )
-
-        dash_chars = "—–-"
-        dash_edged = {
-            sel: text
-            for sel, text in nav_button_texts.items()
-            if text.strip() and (text.strip()[0] in dash_chars or text.strip()[-1] in dash_chars)
-        }
-        check(
-            "reader: no rendered chrome string starts or ends with a dash",
-            len(dash_edged) == 0,
-            f"{dash_edged}" if dash_edged else "",
-        )
-
-        # Playwright's bundled Chromium reports zero speechSynthesis
-        # voices, so every language is a "no voice on this device" -
-        # assert the disabled state and tooltip rather than a live speak.
-        readaloud = page.locator(".reader-readaloud-btn")
-        check("reader: read aloud button exists", readaloud.count() == 1)
-        readaloud_disabled = readaloud.is_disabled()
-        readaloud_title = readaloud.get_attribute("title") or ""
-        check(
-            "reader: read aloud disables with a tooltip when no voice exists (headless Chromium)",
-            readaloud_disabled and "No voice for this language" in readaloud_title,
-            f"disabled={readaloud_disabled}, title={readaloud_title}",
-        )
-
-        # Walk to the end page for a screenshot + a console-error check
-        # over the whole interaction, not just the initial load. Clicks
-        # until Next disables itself rather than a fixed count, since the
-        # language switch above didn't move the page - we're already two
-        # pages in, not back at the cover.
-        next_btn = page.locator(".reader-nav-next")
-        for _ in range(expected_dots + 1):
-            if next_btn.is_disabled():
-                break
-            next_btn.click()
-            page.wait_for_timeout(200)
-        end_mark = page.evaluate("document.querySelector('.reader-end-mark')?.textContent ?? ''")
-        check("reader: reaches the end page", len(end_mark) > 0, end_mark)
-
-        end_counter = page.evaluate(
-            "document.querySelector('.reader-page-counter')?.textContent ?? ''"
-        )
-        end_chrome = {"end mark": end_mark, "end page counter": end_counter}
-        end_dash_edged = {
-            label: text
-            for label, text in end_chrome.items()
-            if text.strip() and (text.strip()[0] in dash_chars or text.strip()[-1] in dash_chars)
-        }
-        check(
-            "reader: end mark/counter carry no leading or trailing dash",
-            len(end_dash_edged) == 0,
-            f"{end_dash_edged}" if end_dash_edged else "",
-        )
-
-        end_img = page.evaluate(
-            "() => { const img = document.querySelector('.reader-page-end img'); "
-            "return !!img && img.complete && img.naturalWidth > 0; }"
-        )
-        check("reader: end page shows the cover image", end_img)
-
-        page.screenshot(path=str(SHOTS / "reader-detail-end-desktop.png"))
-
-        check(
-            "reader/desktop interaction: no console errors",
-            len(console_errors) == 0,
-            "; ".join(console_errors[:3]),
-        )
-        page.close()
-
-        # ── mobile pass: 390x844 - stacked layout, no horizontal scroll
-        mobile = browser.new_page(viewport={"width": 390, "height": 844})
-        mobile_errors = []
-        mobile.on("console", lambda msg: mobile_errors.append(msg.text) if msg.type == "error" else None)
-        mobile.on("pageerror", lambda exc: mobile_errors.append(str(exc)))
-
-        mobile.goto(BASE + f"read/{READER_SLUG}", wait_until="networkidle", timeout=15000)
-        mobile.wait_for_timeout(400)
-        mobile.click(".reader-nav-next")
-        mobile.wait_for_timeout(350)
-
-        tracks_mobile = grid_track_count(mobile, ".reader-book")
-        check(
-            "reader: stacked layout (one column) active at 390",
-            tracks_mobile == 1,
-            f"tracks={tracks_mobile}",
-        )
-
-        scroll_width = mobile.evaluate("document.documentElement.scrollWidth")
-        check(
-            "reader/mobile: no horizontal scroll at 390",
-            scroll_width <= 391,
-            f"scrollWidth={scroll_width}",
-        )
-
-        mobile.screenshot(path=str(SHOTS / "reader-detail-content-mobile.png"))
-
-        # Scroll the content panel all the way down and confirm the last
-        # paragraph actually clears the nav bar - the thing that was
-        # cutting "long, long time." off before the panel was made to
-        # scroll (see the mobile-clipping fix in Reader.css).
-        mobile.evaluate(
-            "() => { const p = document.querySelector('.reader-page-content'); "
-            "if (p) p.scrollTop = p.scrollHeight; }"
-        )
-        mobile.wait_for_timeout(150)
-        last_para_bottom = mobile.evaluate(
-            "() => { const ps = document.querySelectorAll('.reader-text p'); "
-            "const last = ps[ps.length - 1]; "
-            "return last ? last.getBoundingClientRect().bottom : null; }"
-        )
-        navbar_top_mobile = mobile.evaluate(
-            "document.querySelector('.reader-navbar').getBoundingClientRect().top"
-        )
-        check(
-            "reader/mobile: last paragraph is reachable above the nav bar",
-            last_para_bottom is not None and last_para_bottom <= navbar_top_mobile + 1,
-            f"paragraph bottom={last_para_bottom}, navbar top={navbar_top_mobile}",
-        )
-
-        check(
-            "reader/mobile interaction: no console errors",
-            len(mobile_errors) == 0,
-            "; ".join(mobile_errors[:3]),
-        )
-        mobile.close()
-
-        browser.close()
-
-
-# ── wave 4: the Heritage Edition (/heritage, /heritage/read/:slug) ────
-HERITAGE_READER_SLUG = "dry-banyan-twig"
-
-
-def check_heritage_page():
-    """/heritage: 5 story cards with loaded covers, and a level control
-    with the three options (Kids/Adults/Seniors)."""
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
-        page.goto(BASE + "heritage", wait_until="networkidle", timeout=15000)
-        page.wait_for_timeout(500)
-
-        cards = page.locator(".book-card")
-        check("heritage: 5 story cards present", cards.count() == 5, f"found {cards.count()}")
-
-        cover_widths = page.eval_on_selector_all(
-            ".book-card-media img", "els => els.map(e => e.naturalWidth)"
-        )
-        check(
-            "heritage: every card cover image loaded (naturalWidth > 0)",
-            len(cover_widths) == 5 and all(w > 0 for w in cover_widths),
-            f"widths={cover_widths}",
-        )
-
-        hrefs = page.eval_on_selector_all(".book-card", "els => els.map(e => e.getAttribute('href'))")
-        check(
-            "heritage: every card links to /heritage/read/<slug>",
-            all(h and h.startswith("/fablewick/heritage/read/") for h in hrefs),
-            f"hrefs={hrefs}",
-        )
-
-        level_buttons = page.locator(".heritage-hero-levels .heritage-level-btn")
-        check(
-            "heritage: level control shows 3 options",
-            level_buttons.count() == 3,
-            f"found {level_buttons.count()}",
-        )
-
-        # wave-5 residual: the data's levelNames are ordered adults, kids,
-        # seniors (the source object's own order); the cards should read
-        # Kids, Adults, Seniors like a reading-age ladder.
-        first_card_level_chips = page.locator(".book-card").first.locator(".book-card-tags .chip").all_text_contents()
-        check(
-            "heritage: first card's level chips start with Kids",
-            len(first_card_level_chips) > 0 and first_card_level_chips[0] == "Kids",
-            f"chips={first_card_level_chips}",
-        )
-
-        back_link_href = page.eval_on_selector(".heritage-back-link", "el => el.getAttribute('href')")
-        check(
-            "heritage: Back to Fablewick link points at the library",
-            back_link_href == "/fablewick/",
-            f"href={back_link_href}",
-        )
-
-        page.close()
-        browser.close()
-
-
-def check_heritage_reader_page():
-    """/heritage/read/:slug: the level control swaps page-1 text (Adults
-    differs from Kids), the language control swaps it again (Gujarati),
-    spread layout at 1440, stacked at 390, no console errors, no
-    horizontal scroll at 390 - the same shape check_reader_page() runs
-    for the Fablewick reader, against the Heritage reader's own level
-    and 3-language controls instead.
-    """
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
-        console_errors = []
-        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
-        page.on("pageerror", lambda exc: console_errors.append(str(exc)))
-
-        page.goto(BASE + f"heritage/read/{HERITAGE_READER_SLUG}", wait_until="networkidle", timeout=15000)
-        page.wait_for_timeout(400)
-
-        cover_loaded = page.evaluate(
-            "() => { const img = document.querySelector('.reader-cover-img'); "
-            "return !!img && img.complete && img.naturalWidth > 0; }"
-        )
-        check("heritage-reader: cover art loaded", cover_loaded)
-
-        page.click(".reader-nav-next")
-        page.wait_for_timeout(350)
-
-        def page_text():
-            return page.evaluate("document.querySelector('.reader-text')?.textContent ?? ''")
-
-        kids_text = page_text()
-        check("heritage-reader: page 1 has text under the default (Kids) level", len(kids_text) > 0, kids_text[:40])
-
-        page.click(".heritage-level-control .heritage-level-btn:has-text('Adults')")
-        page.wait_for_timeout(300)
-        adults_text = page_text()
-        check(
-            "heritage-reader: Adults level changes page 1 text from Kids",
-            adults_text != kids_text and len(adults_text) > 0,
-            f"kids={kids_text[:40]!r} adults={adults_text[:40]!r}",
-        )
-
-        page.click(".reader-lang-btn")
-        page.wait_for_timeout(150)
-        page.click("button.reader-lang-option:has-text('Gujarati')")
-        page.wait_for_timeout(300)
-        gujarati_text = page_text()
-        has_gujarati = page.evaluate(f"/[\\u0A80-\\u0AFF]/.test({json.dumps(gujarati_text)})")
-        check(
-            "heritage-reader: Gujarati language switch changes page text",
-            has_gujarati and gujarati_text != adults_text,
-            gujarati_text[:40],
-        )
-
-        tracks_desktop = grid_track_count(page, ".reader-book")
-        check(
-            "heritage-reader: spread layout (two columns) active at 1440",
-            tracks_desktop == 2,
-            f"tracks={tracks_desktop}",
-        )
-
-        page.screenshot(path=str(SHOTS / "heritage-reader-detail-spread-desktop.png"))
-
-        check(
-            "heritage-reader/desktop interaction: no console errors",
-            len(console_errors) == 0,
-            "; ".join(console_errors[:3]),
-        )
-        page.close()
-
-        mobile = browser.new_page(viewport={"width": 390, "height": 844})
-        mobile_errors = []
-        mobile.on("console", lambda msg: mobile_errors.append(msg.text) if msg.type == "error" else None)
-        mobile.on("pageerror", lambda exc: mobile_errors.append(str(exc)))
-
-        mobile.goto(BASE + f"heritage/read/{HERITAGE_READER_SLUG}", wait_until="networkidle", timeout=15000)
-        mobile.wait_for_timeout(400)
-        mobile.click(".reader-nav-next")
-        mobile.wait_for_timeout(350)
-
-        tracks_mobile = grid_track_count(mobile, ".reader-book")
-        check(
-            "heritage-reader: stacked layout (one column) active at 390",
-            tracks_mobile == 1,
-            f"tracks={tracks_mobile}",
-        )
-
-        scroll_width = mobile.evaluate("document.documentElement.scrollWidth")
-        check(
-            "heritage-reader/mobile: no horizontal scroll at 390",
-            scroll_width <= 391,
-            f"scrollWidth={scroll_width}",
-        )
-
-        mobile.screenshot(path=str(SHOTS / "heritage-reader-detail-content-mobile.png"))
-
-        check(
-            "heritage-reader/mobile interaction: no console errors",
-            len(mobile_errors) == 0,
-            "; ".join(mobile_errors[:3]),
-        )
-        mobile.close()
-
-        browser.close()
-
-
-# ── wave 5: the shared header's per-route language chips ──────────────
-def check_header_routes():
-    """The header's language chips narrow by route (docs/v2-plan-2026-09-04.md
-    wave-5 residual): all five on the library, only EN/HI/GU on the
-    Heritage pages (its own edition only ever shipped three), and none on
-    the Fablewick reader (which has its own in-stage language control -
-    a second header row would just be a duplicate)."""
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
-
-        page.goto(BASE, wait_until="networkidle", timeout=15000)
-        page.wait_for_timeout(300)
-        library_chips = page.locator(".lang-chips .lang-chip").count()
-        check("header: library shows 5 language chips", library_chips == 5, f"found {library_chips}")
-
-        page.goto(BASE + "heritage", wait_until="networkidle", timeout=15000)
-        page.wait_for_timeout(300)
-        heritage_chips = page.eval_on_selector_all(".lang-chips .lang-chip", "els => els.map(e => e.textContent)")
-        check(
-            "header: /heritage shows exactly 3 language chips (EN, HI, GU)",
-            len(heritage_chips) == 3,
-            f"chips={heritage_chips}",
-        )
-
-        page.goto(BASE + f"heritage/read/{HERITAGE_READER_SLUG}", wait_until="networkidle", timeout=15000)
-        page.wait_for_timeout(300)
-        heritage_reader_chips = page.locator(".lang-chips .lang-chip").count()
-        check(
-            "header: /heritage/read/<slug> shows exactly 3 language chips",
-            heritage_reader_chips == 3,
-            f"found {heritage_reader_chips}",
-        )
-
-        page.goto(BASE + f"read/{READER_SLUG}", wait_until="networkidle", timeout=15000)
-        page.wait_for_timeout(300)
-        reader_chip_group = page.locator(".lang-chips").count()
-        check(
-            f"header: /read/{READER_SLUG} shows no header language chips (the reader has its own)",
-            reader_chip_group == 0,
-            f"found {reader_chip_group} .lang-chips group(s)",
-        )
-
-        page.close()
-        browser.close()
-
-
-# ── wave 8: one font, no italic, no free line ──────────────────────────
-def check_manrope_font_samples():
-    """Wave 8 (docs/v2-plan-2026-09-04.md): Mann - 'You have font that I
-    don't like ... use font that I prefer.' Every text element's computed
-    font-family should now START with Manrope. Sampled across the element
-    kinds the plan names: body, h1, h2, a button, a card summary, a
-    reader page paragraph, a Heritage level chip - one page load per
-    route rather than one per selector.
-    """
-    samples = {
-        "": {
-            "body": "body",
-            "h2 (section title)": ".section-title",
-            "button (hero language chip)": ".hero-lang-chip",
-            "card summary": ".book-card-summary",
-        },
-        "heritage": {
-            "h1 (Heritage hero title)": ".heritage-hero-title",
-            "Heritage level chip": ".heritage-level-btn",
-        },
-        f"read/{READER_SLUG}": {
-            "reader page paragraph": ".reader-text p",
-        },
-    }
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
-
-        for route_path, selectors in samples.items():
-            page.goto(BASE + route_path, wait_until="networkidle", timeout=15000)
-            page.wait_for_timeout(400)
-            if route_path.startswith("read/"):
-                # the reader's first content page only carries text once
-                # a page turn moves past the cover
-                page.click(".reader-nav-next")
-                page.wait_for_timeout(350)
-
-            for label, selector in selectors.items():
-                family = page.evaluate(
-                    "(sel) => { const el = document.querySelector(sel); "
-                    "return el ? getComputedStyle(el).fontFamily : null; }",
-                    selector,
-                )
-                ok = bool(family) and family.strip().lstrip("'\"").startswith("Manrope")
-                check(
-                    f"font sample [{route_path or 'library'}] {label}: computed font-family starts with Manrope",
-                    ok,
-                    f"selector={selector} font-family={family}",
-                )
-
-        page.close()
-        browser.close()
-
-
-def main():
-    build()
-    httpd = serve()
-    time.sleep(0.5)
+    global passed
+    if ok:
+        passed += 1
+    else:
+        failed.append(f"{name}  [{detail}]")
+        print(f"  FAIL {name}  [{detail}]", flush=True)
+
+
+def fetch(path):
     try:
-        files = run_checks_and_shots()
-        check_library_page()
-        check_about_actions()
-        check_reader_page()
-        check_heritage_page()
-        check_heritage_reader_page()
-        check_header_routes()
-        check_manrope_font_samples()
-    finally:
-        httpd.shutdown()
-
-    print(f"\n{len(files)} screenshots written to {SHOTS}")
-
-    passed = sum(1 for _, ok, _ in results if ok)
-    total = len(results)
-    print(f"\n{passed}/{total} checks passed")
-
-    if passed < total:
-        return 1
-    return 0
+        with urllib.request.urlopen(BASE + path) as r:
+            return r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace")
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def check_files():
+    titles = set()
+    for route in ROUTES:
+        status, html = fetch(route)
+        name = f"file /{route}"
+        check(f"{name}: answers 200", status == 200, status)
+        title = re.search(r"<title>(.*?)</title>", html).group(1)
+        check(f"{name}: own title", title not in titles, title)
+        titles.add(title)
+        for key in ("og:title", "og:description", "og:image", "og:url"):
+            m = re.search(rf'property="{key}" content="([^"]+)"', html)
+            check(f"{name}: {key}", bool(m))
+            if m and key == "og:image":
+                local = m.group(1).replace("https://mannp09.github.io/fablewick/", "")
+                try:
+                    with urllib.request.urlopen(BASE + local) as r:
+                        check(f"{name}: preview picture loads", r.status == 200)
+                except urllib.error.HTTPError as e:
+                    check(f"{name}: preview picture loads", False, e.code)
+        check(f"{name}: no noindex", "noindex" not in html)
+    status, html = fetch("read/not-a-story/")
+    check("unknown address: 404 that search engines skip", status == 404 and "noindex" in html, status)
+
+
+class Site:
+    """One engine. page() hands out a watched page; nothing may log an error."""
+
+    def __init__(self, browser, engine):
+        self.browser, self.engine = browser, engine
+
+    def page(self, w=1440, h=900, touch=False, init=None, **kw):
+        c = self.browser.new_context(viewport={"width": w, "height": h}, has_touch=touch, is_mobile=touch, **kw)
+        if init:
+            c.add_init_script(init)
+        p = c.new_page()
+        p.set_default_timeout(8000)
+        p.errors = []
+        p.on("console", lambda m: p.errors.append(m.text) if m.type == "error" else None)
+        p.on("pageerror", lambda e: p.errors.append(str(e)))
+        return p
+
+    def open(self, p, route=""):
+        try:
+            p.goto(BASE + route, wait_until="load")
+        except PlaywrightError:  # the little local server dropped a connection; once is forgiven
+            p.goto(BASE + route, wait_until="load")
+        p.wait_for_selector("main")
+        p.evaluate("document.fonts.ready.then(() => 0)")
+
+    def check(self, name, ok, detail=""):
+        check(f"{self.engine}: {name}", ok, detail)
+
+    def done(self, p, name):
+        self.check(f"{name}: no errors logged", not p.errors, p.errors[:3])
+        p.context.close()
+
+
+SIDEWAYS = "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+# Text that is cut off or spills out of its own box.
+SPILL = """() => [...document.querySelectorAll('h1,h2,h3,p,a,button,span')].filter(e => {
+  const r = e.getBoundingClientRect();
+  if (!r.width || !r.height || !e.textContent.trim() || e.closest('.visually-hidden') || e.closest('.sky')) return false;
+  return r.left < -1 || r.right > innerWidth + 1;
+}).map(e => e.className + ':' + e.textContent.trim().slice(0, 30))"""
+
+
+def check_layout(s):
+    for w, h in WIDTHS:
+        p = s.page(w, h, touch=w < 900)
+        for route in ("", "heritage/", "read/the-quiet-bear/", "heritage/read/the-foot-that-said-ram/", "nope/"):
+            s.open(p, route)
+            name = f"{w}x{h} /{route}"
+            s.check(f"{name}: no sideways scroll", p.evaluate(SIDEWAYS) <= 0, p.evaluate(SIDEWAYS))
+            spill = p.evaluate(SPILL)
+            s.check(f"{name}: all words inside the screen", not spill, spill[:4])
+            s.check(f"{name}: one h1", p.locator("h1").count() == 1, p.locator("h1").count())
+        p.errors = [e for e in p.errors if "404" not in e]  # the unknown address itself
+        s.done(p, f"{w}x{h}")
+
+
+def check_every_story(s):
+    """Every page of every story, in every language and level it ships."""
+    for touch, (w, h) in ((False, (1440, 900)), (True, (375, 667)), (True, (844, 390))):
+        if touch and s.engine == "chromium" and w == 844:
+            continue
+        p = s.page(w, h, touch=touch, reduced_motion="reduce")
+        jobs = [("read", b, l, None) for b in BOOKS for l in ("en", "hi", "gu", "es", "fr")]
+        jobs += [("heritage/read", b, l, v) for b in RAMKABIR for l in ("en", "hi", "gu")
+                 for v in ("kids", "adults", "seniors")]
+        s.open(p)
+        for kind, book, lang, level in jobs:
+            p.evaluate("([l, v]) => { localStorage.clear(); localStorage.setItem('fablewick.lang', l);"
+                       "localStorage.setItem('ramkabir.lang', l); if (v) localStorage.setItem('ramkabir.level', v) }",
+                       [lang, level])
+            s.open(p, f"{kind}/{book['slug']}/")
+            name = f"{w}x{h} {book['slug']} {lang} {level or ''}"
+            try:
+                p.wait_for_function("l => document.documentElement.lang === l", arg=lang, timeout=3000)
+                right = True
+            except PlaywrightError:
+                right = False
+            s.check(f"{name}: opens in its language", right)
+            p.click(".leaf-actions .btn >> nth=-1")
+            bad = []
+            for _ in range(20):
+                if p.locator(".leaf-ending").count():
+                    break
+                place = p.inner_text(".stage-place p")
+                state = p.evaluate("""async () => {
+                  const t = document.querySelector('.leaf-text'), l = document.querySelector('.leaf');
+                  const i = document.querySelector('.leaf .glow-art-picture');
+                  await i.decode().catch(() => 0);
+                  l.scrollTop = 1e6;
+                  const last = t.lastElementChild.getBoundingClientRect(), bar = document.querySelector('.stage-bottom').getBoundingClientRect();
+                  l.scrollTop = 0;
+                  const first = t.firstElementChild.getBoundingClientRect(), top = document.querySelector('.stage-top').getBoundingClientRect();
+                  const box = i.getBoundingClientRect();
+                  return { words: t.textContent.trim().length, art: i.naturalWidth, ratio: box.width / box.height,
+                    wide: t.scrollWidth - t.clientWidth, end: last.bottom <= bar.top + 1, start: first.top >= top.bottom - 1 };
+                }""")
+                if not (state["words"] > 10 and state["art"] > 0 and state["wide"] <= 0 and state["end"]
+                        and state["start"] and abs(state["ratio"] - 16 / 9) < 0.02):
+                    bad.append((place, state))
+                p.click(".turn-next")
+                p.wait_for_function("t => document.querySelector('.stage-place p').textContent !== t", arg=place)
+            s.check(f"{name}: every page shows its picture and all its words", not bad, bad[:2])
+            s.check(f"{name}: reaches the end", p.locator(".leaf-ending").count() == 1)
+        s.done(p, f"{w}x{h} every story")
+
+
+def check_library(s):
+    p = s.page(permissions=["clipboard-read", "clipboard-write"] if s.engine == "chromium" else [],
+               init="window.__mail = []; window.__openMail = (h) => window.__mail.push(h)")
+    s.open(p)
+    s.check("library: 11 stories", p.locator(".story").count() == len(BOOKS) == 11, p.locator(".story").count())
+    s.check("library: 5 Ramkabir covers", p.locator(".heritage-strip a").count() == 5)
+    s.check("library: tonight's story leads", p.inner_text(".story-kicker") == "Tonight’s story")
+    lead = p.get_attribute(".story-lead", "href")
+    s.check("library: Start reading opens that story", p.get_attribute(".hero .btn", "href") == lead, lead)
+
+    # Every picture arrives, every card is shown once scrolled to.
+    height = p.evaluate("document.documentElement.scrollHeight")
+    for y in range(0, height, 450):
+        p.evaluate(f"scrollTo(0, {y})")
+        p.wait_for_timeout(60)
+    p.wait_for_timeout(1300)
+    broken = p.evaluate("[...document.images].filter(i => !i.complete || !i.naturalWidth).map(i => i.src)")
+    s.check("library: every picture loads", not broken, broken[:3])
+    hidden = p.evaluate("[...document.querySelectorAll('.reveal')].filter(e => getComputedStyle(e).opacity < 1).length")
+    s.check("library: nothing stays hidden", hidden == 0, hidden)
+
+    # Buttons in About.
+    links = p.eval_on_selector_all(".about a", "a => a.map(x => [x.href, x.target, x.rel])")
+    s.check("about: mannp.com and LinkedIn open in a new tab",
+            [l[0] for l in links] == ["https://mannp.com/", "https://www.linkedin.com/in/mann09patel/"]
+            and all(l[1] == "_blank" and "noopener" in l[2] for l in links), links)
+    p.click(".about .btn:has-text('Email')")
+    p.wait_for_function("window.__mail.length === 1")
+    s.check("about: Email opens mail", p.evaluate("window.__mail[0]") == "mailto:mann09patel@gmail.com")
+    if s.engine == "chromium":
+        s.check("about: Email copies the address",
+                p.evaluate("navigator.clipboard.readText()") == "mann09patel@gmail.com")
+        for label, value in (("Venmo", "@youngceltic18"), ("Zelle", "732-491-3448")):
+            row = p.locator(".support-row", has_text=label)
+            row.locator("button").click()
+            p.wait_for_timeout(80)
+            s.check(f"support: {label} copies", p.evaluate("navigator.clipboard.readText()") == value)
+            s.check(f"support: {label} says Copied", row.locator("button").inner_text() == "Copied")
+
+    # Languages: chips, header menu, and it is remembered.
+    for lang, script in (("hi", DEVANAGARI), ("gu", GUJARATI), ("es", None), ("fr", None), ("en", None)):
+        p.click(f".hero-languages button[lang={lang}]")
+        s.check(f"language {lang}: page says so", p.evaluate("document.documentElement.lang") == lang)
+        if script:
+            for sel in (".hero-line", ".hero .btn", ".bar-nav", ".story-title", ".shelf .section-title", ".site-footer"):
+                s.check(f"language {lang}: {sel} is translated", bool(script.search(p.locator(sel).first.inner_text())))
+    p.click(".bar-button")
+    p.click(".bar-popover button[lang=gu]")
+    s.check("language: header menu closes after a pick", p.locator(".bar-popover").count() == 0)
+    s.check("language: focus returns to its button",
+            p.evaluate("document.activeElement.classList.contains('bar-button')"))
+    p.reload()
+    p.wait_for_selector("main")
+    s.check("language: remembered", p.evaluate("document.documentElement.lang") == "gu")
+    p.click(".bar-button")
+    p.keyboard.press("Escape")
+    s.check("language: Escape closes the menu", p.locator(".bar-popover").count() == 0)
+    p.click(".bar-button")
+    p.mouse.click(400, 600)
+    s.check("language: a press outside closes the menu", p.locator(".bar-popover").count() == 0)
+    s.done(p, "library")
+
+
+def check_moves(s):
+    """Getting around: About from anywhere, scroll kept, Back, lost pages."""
+    p = s.page(reduced_motion="reduce")
+    s.open(p, "heritage/")
+    p.evaluate("window.__same = 1")
+    p.click(".bar-nav a >> nth=2")
+    p.wait_for_selector("#about")
+    p.wait_for_timeout(400)
+    top = p.evaluate("document.querySelector('#about').getBoundingClientRect().top")
+    s.check("About from Ramkabir lands on About", p.evaluate("window.__same") == 1 and abs(top - 52) < 4, top)
+
+    s.open(p)
+    card = p.locator(".story").nth(7)
+    card.scroll_into_view_if_needed()
+    p.wait_for_timeout(300)
+    before = p.evaluate("scrollY")
+    card.click()
+    p.wait_for_selector(".stage")
+    p.click(".stage-home")
+    p.wait_for_selector(".shelf")
+    p.wait_for_timeout(200)
+    s.check("closing a story returns to the same spot", abs(p.evaluate("scrollY") - before) < 3,
+            [before, p.evaluate("scrollY")])
+    s.open(p, "read/not-a-story/")
+    s.check("unknown story: says so", "library" in p.inner_text("h1"))
+    p.click("main a")
+    p.wait_for_selector(".hero-logo")
+    s.check("unknown story: leads back to the library", p.url == BASE, p.url)
+    p.errors = [e for e in p.errors if "404" not in e]
+    s.done(p, "moves")
+
+    p = s.page(390, 844, touch=True)
+    s.open(p, "heritage/")
+    s.check("phone: links fold into the menu", not p.is_visible(".bar-nav"))
+    p.click(".bar-menu-button")
+    s.check("phone: menu opens", p.locator(".bar-menu a").count() == 3)
+    p.keyboard.press("Escape")
+    s.check("phone: Escape closes the menu", p.locator(".bar-menu").count() == 0)
+    p.click(".bar-menu-button")
+    p.click(".bar-menu a >> nth=0")
+    p.wait_for_selector(".hero-logo")
+    s.check("phone: menu goes to the library and closes", p.locator(".bar-menu").count() == 0)
+    small = p.evaluate("""[...document.querySelectorAll('a,button')].filter(e => {
+      const r = e.getBoundingClientRect(); return r.width && (r.height < 43.5 || r.width < 43.5) }).map(e => e.outerHTML.slice(0, 80))""")
+    s.check("phone: every button is at least 44 tall and wide", not small, small[:3])
+    s.done(p, "phone menu")
+
+
+def check_heritage(s):
+    p = s.page()
+    s.open(p, "heritage/")
+    s.check("ramkabir: 5 stories", p.locator(".story").count() == 5)
+    for i, want in ((1, DEVANAGARI), (2, GUJARATI)):
+        p.click(".bar-button")
+        s.check("ramkabir: header offers its 3 languages", p.locator(".bar-popover .lang-option").count() == 3)
+        p.click(f".bar-popover .lang-option >> nth={i}")
+        s.check("ramkabir: header language changes the page", bool(want.search(p.inner_text(".hero-title"))))
+    p.click(".hero-languages button[lang=en]")
+    p.click(".segmented button >> nth=2")
+    p.reload()
+    p.wait_for_selector("main")
+    s.check("ramkabir: level remembered", p.get_attribute(".segmented button >> nth=2", "aria-pressed") == "true")
+    hrefs = p.eval_on_selector_all(".about a", "a => a.map(x => x.href)")
+    s.check("ramkabir: source links", hrefs == ["https://ramkabir.org/", "https://www.njbhagatsamaj.org/"], hrefs)
+
+    # The level chosen on the shelf is the level in the story, and back.
+    p.click(".story >> nth=1")
+    p.click(".leaf-actions .btn")
+    seniors = p.inner_text(".leaf-text")
+    p.click(".tool-aa")
+    s.check("ramkabir reader: opens at the chosen level",
+            p.get_attribute(".options .segmented button >> nth=2", "aria-pressed") == "true")
+    p.click(".options .segmented button >> nth=0")
+    kids = p.inner_text(".leaf-text")
+    s.check("ramkabir reader: level changes the words, not the page",
+            kids != seniors and p.inner_text(".stage-place p").startswith("1 "))
+    p.click(".options .lang-option >> nth=2")
+    s.check("ramkabir reader: language changes the words", bool(GUJARATI.search(p.inner_text(".leaf-text"))))
+    p.keyboard.press("Escape")
+    p.click(".stage-home")
+    p.wait_for_selector(".hero-title")
+    s.check("ramkabir: shelf follows the level and language picked in a story",
+            p.get_attribute(".segmented button >> nth=0", "aria-pressed") == "true"
+            and bool(GUJARATI.search(p.inner_text(".hero-title"))))
+
+    # A language Ramkabir does not have falls back to English there only.
+    s.open(p)
+    p.click(".hero-languages button[lang=es]")
+    p.click(".bar-nav a >> nth=1")
+    p.wait_for_selector(".hero-title")
+    s.check("ramkabir: Spanish readers get English", p.evaluate("document.documentElement.lang") == "en")
+    p.click(".bar-nav a >> nth=0")
+    p.wait_for_selector(".hero-logo")
+    s.check("ramkabir: and Spanish again in the library", p.evaluate("document.documentElement.lang") == "es")
+    s.done(p, "ramkabir")
+
+
+def check_reader(s):
+    p = s.page()
+    s.open(p, "read/the-quiet-bear/")
+    s.check("cover: one clear button", not p.is_visible(".turn-next") and not p.is_visible(".turn-back"))
+    p.keyboard.press("Tab")
+    p.focus(".leaf-actions .btn")
+    p.keyboard.press("Enter")
+    s.check("Begin opens page 1", p.inner_text(".stage-place p") == "1 of 5")
+    s.check("keyboard focus moves to the page", p.evaluate("document.activeElement.classList.contains('leaf')"),
+            p.evaluate("document.activeElement.outerHTML.slice(0,80)"))
+    p.keyboard.press("ArrowRight")
+    s.check("right arrow turns on", p.inner_text(".stage-place p") == "2 of 5")
+    p.keyboard.press("ArrowLeft")
+    s.check("left arrow turns back", p.inner_text(".stage-place p") == "1 of 5")
+    p.click(".dot >> nth=3")
+    s.check("a dot jumps to its page", p.inner_text(".stage-place p") == "3 of 5"
+            and p.get_attribute(".dot >> nth=3", "aria-current") == "step")
+
+    # Aa: text size, remembered; Escape closes the menu and not the story.
+    size = lambda: float(p.evaluate("parseFloat(getComputedStyle(document.querySelector('.leaf-text')).fontSize)"))
+    first = size()
+    p.click(".tool-aa")
+    for _ in range(3):
+        p.click(".text-size button >> nth=1")
+    s.check("text size grows", size() > first * 1.4, [first, size()])
+    s.check("text size stops at the largest", p.is_disabled(".text-size button >> nth=1"))
+    p.keyboard.press("Escape")
+    s.check("Escape closes the menu, not the story",
+            p.locator(".options").count() == 0 and p.locator(".stage").count() == 1)
+    s.check("no sideways scroll at the largest size", p.evaluate("(l => l.scrollWidth - l.clientWidth)(document.querySelector('.leaf'))") <= 0)
+
+    # Language switch keeps the page.
+    p.click(".tool-aa")
+    p.click(".options .lang-option >> nth=1")
+    s.check("language switch keeps your page", DEVANAGARI.search(p.inner_text(".leaf-text")) and p.inner_text(".stage-place p") == "3 / 5",
+            p.inner_text(".stage-place p"))
+    p.click(".options .lang-option >> nth=0")
+    p.keyboard.press("Escape")
+
+    # Leave half way: the library offers it, and the cover resumes it.
+    p.keyboard.press("Escape")
+    p.wait_for_selector(".hero-logo")
+    s.check("Escape closes the story", True)
+    s.check("library offers the half-read story", p.inner_text(".story-kicker") == "Continue reading"
+            and "quiet-bear" in p.get_attribute(".hero .btn", "href"))
+    p.click(".hero .btn")
+    s.check("cover offers the page you left", p.locator(".leaf-actions .btn").first.inner_text() == "Continue from page 3")
+    p.locator(".leaf-actions .btn").first.click()
+    s.check("and goes there", p.inner_text(".stage-place p") == "3 of 5")
+    s.check("text size remembered", size() > first * 1.4)
+    for _ in range(3):
+        p.click(".turn-next")
+    s.check("the end: says so", p.inner_text("h1") == "The End" and not p.is_visible(".turn-next"))
+    p.click(".leaf-actions .btn >> nth=0")
+    p.wait_for_function("!location.pathname.includes('quiet-bear')")
+    s.check("next story opens at its cover", p.locator(".leaf-cover h1").count() == 1
+            and p.locator(".leaf-actions .btn").count() == 1)
+    s.open(p)
+    s.check("a finished story is not offered again", p.inner_text(".story-kicker") == "Tonight’s story")
+    s.done(p, "reader")
+
+    # Full screen brings the sky along and leaves with the story.
+    if s.engine == "chromium":
+        p = s.page()
+        s.open(p, "read/the-quiet-bear/")
+        if p.locator(".tool-fullscreen").count():
+            p.click(".tool-fullscreen")
+            p.wait_for_function("document.fullscreenElement")
+            s.check("full screen includes the stars", p.evaluate("document.fullscreenElement.contains(document.querySelector('.sky'))"))
+            p.click(".stage-home")
+            p.wait_for_selector(".hero-logo")
+            p.wait_for_function("!document.fullscreenElement")
+            s.check("closing the story closes full screen", True)
+        s.done(p, "full screen")
+
+    # A voice that exists is used; one that doesn't leaves the button off.
+    speech = """const spoken = []; window.__spoken = spoken;
+      const fake = { getVoices: () => [{ lang: 'en-US', name: 'T', default: true, localService: true, voiceURI: 'T' }],
+        speak: (u) => spoken.push(u.text), cancel() {}, pause() { spoken.push('||') }, resume() { spoken.push('>') },
+        addEventListener() {}, removeEventListener() {} };
+      Object.defineProperty(window, 'speechSynthesis', { value: fake });
+      window.SpeechSynthesisUtterance = function (t) { this.text = t };"""
+    p = s.page(init=speech)
+    s.open(p, "read/the-quiet-bear/")
+    p.click(".leaf-actions .btn")
+    p.click(".tool-voice")
+    s.check("read aloud speaks this page", p.evaluate("__spoken[0]").startswith("Wren the small"), p.evaluate("__spoken"))
+    p.click(".tool-voice")
+    p.click(".tool-voice")
+    s.check("read aloud pauses and goes on", p.evaluate("__spoken.slice(1).join('')") == "||>")
+    p.click(".tool-aa")
+    p.click(".options .lang-option >> nth=2")
+    s.check("read aloud is off without a voice", p.is_disabled(".tool-voice"))
+    s.done(p, "read aloud")
+
+
+def check_touch(s):
+    p = s.page(390, 844, touch=True)
+    s.open(p, "read/the-quiet-bear/")
+    p.tap(".leaf-actions .btn")
+    swipe = """([x1, y1, x2, y2]) => { const v = document.querySelector('.leaf-text');
+      const f = (t, x, y) => v.dispatchEvent(new PointerEvent(t, { bubbles: true, pointerType: 'touch', isPrimary: true, clientX: x, clientY: y }));
+      f('pointerdown', x1, y1); f('pointerup', x2, y2) }"""
+    p.evaluate(swipe, [300, 400, 120, 410])
+    s.check("swipe left turns on", p.inner_text(".stage-place p") == "2 of 5")
+    p.evaluate(swipe, [120, 400, 300, 390])
+    s.check("swipe right turns back", p.inner_text(".stage-place p") == "1 of 5")
+    p.evaluate(swipe, [300, 600, 230, 300])
+    s.check("scrolling never turns the page", p.inner_text(".stage-place p") == "1 of 5")
+    p.tap(".tool-aa")
+    box = p.locator(".options").bounding_box()
+    s.check("reading options fit the phone", box["x"] >= 0 and box["x"] + box["width"] <= 390 and box["y"] + box["height"] <= 844, box)
+    s.done(p, "touch")
+    p = s.page(667, 375, touch=True)
+    s.open(p, "heritage/read/the-foot-that-said-ram/")
+    p.tap(".tool-aa")
+    box = p.locator(".options").bounding_box()
+    s.check("reading options fit a phone on its side", box["y"] + box["height"] <= 375, box)
+    s.done(p, "sideways phone")
+
+
+def check_sky(s):
+    count = "[...document.querySelectorAll('.star')].filter(e => getComputedStyle(e).display !== 'none')"
+    for route in ("", "heritage/", "read/tulis-whistle/", "heritage/read/jivanji/"):
+        if route.endswith("jivanji/"):
+            route = f"heritage/read/{RAMKABIR[-1]['slug']}/"
+        p = s.page()
+        s.open(p, route)
+        s.check(f"sky /{route}: stars twinkle", p.evaluate(f"{count}.filter(e => getComputedStyle(e).animationName === 'twinkle').length") == 84)
+        s.check(f"sky /{route}: the glow breathes", p.evaluate("getComputedStyle(document.querySelector('.sky-horizon')).animationName") == "breathe")
+        p.wait_for_timeout(1400)
+        lamp = float(p.evaluate("getComputedStyle(document.querySelector('.sky-lamp')).opacity"))
+        s.check(f"sky /{route}: lamp glow only on Ramkabir", lamp == (1 if route.startswith("heritage") else 0), lamp)
+        s.done(p, f"sky /{route}")
+    p = s.page()
+    s.open(p)
+    s.check("candle flickers behind the flame", p.evaluate("getComputedStyle(document.querySelector('.hero-candle')).animationName") == "candle")
+    p.hover(".story >> nth=2")
+    p.wait_for_timeout(700)
+    s.check("cards glow under the pointer", "242, 160, 90" in p.evaluate("getComputedStyle(document.querySelectorAll('.story')[2]).boxShadow"))
+    s.done(p, "glows")
+    p = s.page(reduced_motion="reduce")
+    s.open(p)
+    s.check("reduced motion: stars stay, still", p.evaluate(f"{count}.every(e => getComputedStyle(e).animationName === 'none')"))
+    s.done(p, "reduced motion")
+
+
+def luminance(c):
+    f = [v / 255 / 12.92 if v / 255 <= 0.03928 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in c[:3]]
+    return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]
+
+
+def check_contrast(s):
+    """Real pixels: hide the words, photograph what is behind them, and
+    compare the words' colour with the lightest thing there (stars aside)."""
+    if s.engine != "chromium":
+        return  # same colours in both; WebKit on Windows won't hide its made-up bold for the photograph
+    seen = {}
+    for w, h in ((390, 844), (1440, 900)):
+        for route in ("", "heritage/", "read/the-quiet-bear/", "heritage/read/the-foot-that-said-ram/"):
+            for step in (0, 1, 9) if "read/" in route else (0,):
+                p = s.page(w, h, reduced_motion="reduce")
+                s.open(p, route)
+                if step == 1:
+                    p.click(".leaf-actions .btn")
+                if step == 9:
+                    p.click(".dot >> nth=-1")
+                p.add_style_tag(content=".star{display:none!important} .sky-horizon{opacity:1!important}")
+                total = p.evaluate("document.documentElement.scrollHeight")
+                for y in range(0, max(total - h, 0) + 1, 260):
+                    p.evaluate(f"scrollTo(0, {y})")
+                    p.wait_for_timeout(60)
+                    words = p.evaluate("""() => { const out = []; const w = document.createTreeWalker(document.body, 4);
+                      while (w.nextNode()) { const n = w.currentNode, e = n.parentElement; if (!n.data.trim()) continue;
+                        if (e.closest('.visually-hidden,.sky,script,style')) continue;
+                        const cs = getComputedStyle(e); if (cs.visibility === 'hidden') continue;
+                        const r = document.createRange(); r.selectNodeContents(n); const b = r.getBoundingClientRect();
+                        const bar = e.closest('.bar'); const top = document.querySelector('.bar');
+                        if (b.top < (bar || !top ? 0 : top.offsetHeight) || b.bottom > innerHeight || b.width < 2 || b.left < 0) continue;
+                        const size = parseFloat(cs.fontSize);
+                        out.push({ t: n.data.trim().slice(0, 34), c: cs.color.match(/[\\d.]+/g).map(Number), off: !!e.closest(':disabled'),
+                          big: size >= 24 || (size >= 18.6 && +cs.fontWeight >= 700), b: [b.left, b.top, b.right, b.bottom] }) }
+                      return out }""")
+                    p.evaluate("document.documentElement.classList.add('__no')")
+                    tag = p.add_style_tag(content=".__no *{color:transparent!important;text-shadow:none!important;transition:none!important} .__no svg{visibility:hidden!important}")
+                    p.wait_for_timeout(120)
+                    img = Image.open(io.BytesIO(p.screenshot())).convert("RGB")
+                    p.evaluate("document.documentElement.classList.remove('__no')")
+                    tag.evaluate("e => e.remove()")
+                    for word in words:
+                        if word["off"]:
+                            continue
+                        l, t, r, b = (int(v) for v in word["b"])
+                        crop = img.crop((l, t, max(r, l + 1), max(b, t + 1)))
+                        crop.thumbnail((60, 60))
+                        fg = luminance(word["c"])
+                        px = [luminance(c) for _, c in crop.getcolors(99999)]
+                        ratio = min((max(fg, v) + 0.05) / (min(fg, v) + 0.05) for v in px)
+                        need = 3 if word["big"] else 4.5
+                        key = (w, route, step, word["t"])
+                        if ratio < need and (key not in seen or ratio < seen[key]):
+                            seen[key] = round(ratio, 2)
+                p.context.close()
+    s.check("contrast: every word clears 4.5 to 1 (3 to 1 when large)", not seen, list(seen.items())[:12])
+
+
+if not LIVE:
+    serve_like_pages.start(PORT)
+print(f"checking {BASE}")
+check_files()
+with sync_playwright() as pw:
+    for engine in ENGINES:
+        browser = getattr(pw, engine).launch()
+        site = Site(browser, engine)
+        for part in (check_layout, check_library, check_moves, check_heritage, check_reader, check_touch, check_sky,
+                     check_contrast, check_every_story):
+            before = passed + len(failed)
+            try:
+                part(site)
+            except Exception as e:  # a crash in one part must not hide the rest
+                check(f"{engine}: {part.__name__} ran to the end", False, f"{type(e).__name__}: {str(e)[:500]}")
+            print(f"{engine} {part.__name__}: {passed + len(failed) - before} checks", flush=True)
+        browser.close()
+
+print(f"\n{passed} passed, {len(failed)} failed")
+for f in failed:
+    print("  FAIL", f)
+sys.exit(1 if failed else 0)

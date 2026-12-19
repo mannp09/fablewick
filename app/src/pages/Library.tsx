@@ -1,169 +1,51 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import Section from '../components/Section';
-import Reveal from '../components/Reveal';
+import headshot from '../assets/brand/headshot.jpg';
+import logo from '../assets/brand/logo.webp';
 import Button from '../components/Button';
-import { fablewickBooks, ramkabirBooks } from '../data';
+import { IconEnvelope, IconGlobe, IconLinkedIn } from '../components/icons';
+import PageMeta from '../components/PageMeta';
+import Reveal from '../components/Reveal';
+import SiteFooter from '../components/SiteFooter';
+import StoryCard from '../components/StoryCard';
+import SupportRow from '../components/SupportRow';
 import { LANGUAGES, useLanguage } from '../context/LanguageContext';
+import { fablewickBooks, ramkabirBooks } from '../data';
+import { ui } from '../i18n/ui';
+import { leadStory } from '../stage/progress';
 import './Library.css';
 
-// Both are plain static files synced by scripts/sync-data.mjs (the
-// wordmark from the repo's src/assets/, the headshot from
-// mann-landing-v3), not bundled modules, so they are referenced by their
-// served URL rather than imported, matching how the art paths in
-// src/data/*.json are already written.
-const wordmarkUrl = '/fablewick/brand/fablewick-logo-light.png';
-const headshotUrl = '/fablewick/headshot.jpg';
-
-// About-section contact buttons, verbatim from mann-landing-v3's
-// content.ts `contact` object (email, linkedin) plus the mann.rodeo URL
-// this same page already linked to (confirmed live in
-// claude-workspace/2-Areas/connectors/domains.md). The raw email lives
-// only in the mailto: passed to openMail() and the clipboard, never as
-// visible text.
-const RODEO_URL = 'https://mann.rodeo';
 const CONTACT_EMAIL = 'mann09patel@gmail.com';
 const CONTACT_LINKEDIN = 'https://www.linkedin.com/in/mann09patel/';
 
 // Wraps the mailto navigation so a Playwright test can intercept it by
-// defining window.__openMail before the click, without touching the
-// real navigation path production uses.
+// defining window.__openMail before the click, without touching the real
+// path visitors use.
 function openMail(href: string) {
   const w = window as unknown as { __openMail?: (href: string) => void };
-  if (typeof w.__openMail === 'function') {
-    w.__openMail(href);
-    return;
-  }
-  window.location.href = href;
+  if (typeof w.__openMail === 'function') w.__openMail(href);
+  else window.location.href = href;
 }
 
-// Small inline icons for the contact buttons, 16px, currentColor, no
-// external icon library. Globe and envelope in a simple stroke style;
-// the LinkedIn mark is a custom-drawn "in" glyph rather than any brand
-// asset's exact path.
-function IconGlobe() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M3 12h18" />
-      <path d="M12 3c2.8 2.6 4.4 5.7 4.4 9s-1.6 6.4-4.4 9c-2.8-2.6-4.4-5.7-4.4-9s1.6-6.4 4.4-9z" />
-    </svg>
-  );
-}
-
-function IconEnvelope() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="5" width="18" height="14" rx="2" />
-      <path d="M3 7l9 6 9-6" />
-    </svg>
-  );
-}
-
-function IconLinkedIn() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <circle cx="6.5" cy="7" r="1.5" fill="currentColor" stroke="none" />
-      <path d="M6.5 11v8" />
-      <path d="M12 19v-8" />
-      <path d="M12 14.5c0-2.2 1.3-3.5 3-3.5 1.9 0 3 1.3 3 3.7V19" />
-    </svg>
-  );
-}
-
-// The four SOP steps, verbatim from mann.rodeo's AI Storybook card
-// (claude-workspace/1-Projects/mann-landing-v3/src/content.ts, the
-// ai-storybook slug's `steps` array).
-const SOP_STEPS = [
-  { n: '01', title: 'Outline It', text: 'Write how the story goes. Short is fine. This part stays yours.' },
-  { n: '02', title: 'Let AI Write It', text: 'Give the outline to a model and let it write the pages.' },
+const STEPS = [
+  { title: 'Outline it', text: 'Write how the story goes. Short is fine. This part stays yours.' },
+  { title: 'Let AI write it', text: 'Give the outline to a model and let it write the pages.' },
   {
-    n: '03',
-    title: 'Find The Style',
+    title: 'Find the style',
     text: 'Use a continuity keeping image tool, let it write a prompt per scene, then let it compile the pictures with the story.',
   },
-  { n: '04', title: 'Put It Online', text: 'One file, one link, and it is shareable.' },
+  { title: 'Put it online', text: 'One file, one link, and it is shareable.' },
 ];
 
-// A small subtle starfield, confined to the hero. Same twinkling
-// 4-point spark used in library/fablewick-landing.html's dusk theme,
-// just fewer of them and dimmer, since the plan asks to keep the stars
-// but make them subtle. Skips entirely under prefers-reduced-motion.
-function HeroStarfield() {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const count = 22;
-    const spark =
-      '<svg viewBox="0 0 24 24" width="100%" height="100%" aria-hidden="true"><path d="M12 0 L13.5 10.5 L24 12 L13.5 13.5 L12 24 L10.5 13.5 L0 12 L10.5 10.5 Z" fill="#FFF6E0"/></svg>';
-    const stars: HTMLDivElement[] = [];
-    for (let i = 0; i < count; i++) {
-      const s = document.createElement('div');
-      s.className = 'hero-star';
-      const size = (2 + Math.random() * 4).toFixed(1);
-      s.style.left = (Math.random() * 98).toFixed(1) + '%';
-      s.style.top = (Math.random() * 92).toFixed(1) + '%';
-      s.style.width = size + 'px';
-      s.style.height = size + 'px';
-      if (!reduced) {
-        s.style.animation = `heroTwinkle ${(2.6 + Math.random() * 3).toFixed(2)}s ease-in-out ${(Math.random() * 5).toFixed(2)}s infinite`;
-      }
-      s.innerHTML = spark;
-      node.appendChild(s);
-      stars.push(s);
-    }
-    return () => {
-      for (const s of stars) s.remove();
-    };
-  }, []);
-
-  return <div className="hero-starfield" ref={ref} aria-hidden="true" />;
-}
-
-// A copyable Venmo/Zelle handle: shows the value, a small button flips
-// to "Copied" for a moment after a successful clipboard write.
-function SupportHandle({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      // clipboard unavailable, the value is still selectable as plain text
-    }
-  };
-
-  return (
-    <div className="support-row">
-      <span className="support-label">{label}</span>
-      <span className="support-chip">{value}</span>
-      <button type="button" className="support-copy" onClick={copy}>
-        {copied ? 'Copied' : 'Copy'}
-      </button>
-    </div>
-  );
-}
-
 export default function Library() {
-  const { lang, setLang } = useLanguage();
-  const year = new Date().getFullYear();
+  const { lang, ramkabirLang, setLang } = useLanguage();
+  const [lead] = useState(() => leadStory('fablewick', fablewickBooks));
+  const shelf = [lead.book, ...fablewickBooks.filter((b) => b !== lead.book)];
   const [emailLabel, setEmailLabel] = useState('Email');
   const emailTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  useEffect(() => {
-    if (window.location.hash === '#about') {
-      document.getElementById('about')?.scrollIntoView();
-    }
-  }, []);
-
   useEffect(() => () => clearTimeout(emailTimer.current), []);
 
-  const handleEmailClick = async () => {
+  const onEmail = async () => {
     try {
       await navigator.clipboard.writeText(CONTACT_EMAIL);
       setEmailLabel('Copied');
@@ -176,162 +58,137 @@ export default function Library() {
   };
 
   return (
-    <main className="library-page">
-      <section className="hero">
-        <HeroStarfield />
-        <div className="hero-inner">
-          <img className="hero-wordmark" src={wordmarkUrl} alt="Fablewick" />
-          <p className="hero-tagline">A free storybook library for curious kids</p>
-          <div className="hero-langs" role="group" aria-label="Story language">
-            {LANGUAGES.map((l) => (
-              <button
-                key={l.code}
-                type="button"
-                className="hero-lang-chip"
-                aria-pressed={l.code === lang}
-                onClick={() => setLang(l.code)}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
+    <main>
+      <PageMeta title="Fablewick" lang={lang} />
+
+      <section className="hero wrap">
+        <h1 className="hero-logo">
+          <span className="hero-candle" aria-hidden="true" />
+          <img src={logo} alt="Fablewick" width={887} height={199} draggable={false} />
+        </h1>
+        <p className="hero-line">{ui('tagline', lang)}</p>
+        <Button to={`/read/${lead.book.slug}`}>{ui(lead.resumed ? 'continueReading' : 'startReading', lang)}</Button>
+        <div className="hero-languages" role="group" aria-label={ui('language', lang)}>
+          {LANGUAGES.map((l) => (
+            <button key={l.code} type="button" lang={l.code} aria-pressed={l.code === lang} onClick={() => setLang(l.code)}>
+              {l.label}
+            </button>
+          ))}
         </div>
       </section>
 
-      <Section id="library">
-        <div className="card-grid">
-          {fablewickBooks.map((book) => {
-            const title = book.i18n.titles[lang] ?? book.title;
-            const blurb = book.i18n.covers[lang] ?? book.summary;
-            const cover = book.art.coverTrim ?? book.art.cover;
-            return (
-              <Reveal key={book.slug}>
-                <Link className="book-card" to={`/read/${book.slug}`}>
-                  <div className="book-card-media">
-                    {cover && <img src={cover} alt="" loading="lazy" />}
-                    {book.ageRange && (
-                      <span className="age-chip">
-                        Ages {book.ageRange[0]} to {book.ageRange[1]}
-                      </span>
-                    )}
-                  </div>
-                  <div className="book-card-body">
-                    <h3 className="book-card-title">{title}</h3>
-                    <p className="book-card-summary">{blurb}</p>
-                    {book.lesson && <p className="book-card-lesson">{book.lesson}</p>}
-                    <ul className="book-card-tags">
-                      {book.themes.map((t) => (
-                        <li key={t} className="chip">
-                          {t}
-                        </li>
-                      ))}
-                    </ul>
-                    <span className="btn btn-filled book-card-cta">
-                      Read story
-                      <span className="cta-arrow" aria-hidden="true">
-                        →
-                      </span>
-                    </span>
-                  </div>
-                </Link>
-              </Reveal>
-            );
-          })}
+      <section className="shelf wrap" id="library">
+        <div className="section-head">
+          <h2 className="section-title">{ui('stories', lang)}</h2>
+          <p className="section-line">{ui('storiesCount', lang, { n: fablewickBooks.length, l: LANGUAGES.length })}</p>
         </div>
+        <div className="story-grid story-grid-wide">
+          {shelf.map((book, i) => (
+            <Reveal key={book.slug} order={i === 0 ? 0 : i % 3}>
+              <StoryCard
+                to={`/read/${book.slug}`}
+                title={book.i18n.titles[lang] ?? book.title}
+                line={book.i18n.ends[lang] ?? book.lesson}
+                note={book.ageRange ? ui('ages', lang, { a: book.ageRange[0], b: book.ageRange[1] }) : undefined}
+                cover={book.art.coverTrim}
+                coverLarge={book.art.coverTrim1600}
+                lead={i === 0 ? ui(lead.resumed ? 'continueReading' : 'tonight', lang) : undefined}
+              />
+            </Reveal>
+          ))}
+        </div>
+      </section>
 
+      <section className="heritage wrap" id="ramkabir">
         <Reveal>
-          {/* Not one big anchor any more (an <a> cannot nest another <a>,
-              and each thumbnail below needs its own link to its Heritage
-              reader) - the copy block is its own Link to /heritage, the
-              strip is five separate Links to /heritage/read/<slug>. */}
-          <div className="heritage-card">
-            <Link className="heritage-card-copy" to="/heritage">
-              <span className="heritage-kicker">Heritage Edition</span>
-              <h3 className="heritage-title">Ramkabir</h3>
-              <p className="heritage-line">
-                Five stories from the Ram and Kabir tradition, told in three reading levels.
+          <div className="heritage-tile">
+            <div className="heritage-art">
+              <img
+                src="/fablewick/art/heritage/the-foot-that-said-ram/cover-trim-1600.jpg"
+                alt=""
+                width={1600}
+                height={900}
+                loading="lazy"
+                draggable={false}
+              />
+              <span className="heritage-lamp" aria-hidden="true" />
+            </div>
+            <div className="heritage-words">
+              <p className="hero-kicker">{ui('heritageEdition', lang)}</p>
+              <h2 className="section-title">{ui('ramkabir', lang)}</h2>
+              <p className="section-line">{ui('ramkabirLine', lang)}</p>
+              <p className="heritage-languages" lang="en">
+                English, <span lang="hi">हिन्दी</span>, <span lang="gu">ગુજરાતી</span>
               </p>
-              <span className="btn btn-filled heritage-cta">
-                Open the Heritage Edition
-                <span className="cta-arrow" aria-hidden="true">
-                  →
+              <Button to="/heritage">{ui('openRamkabir', lang)}</Button>
+            </div>
+          </div>
+        </Reveal>
+        <div className="heritage-strip">
+          {ramkabirBooks.map((book, i) => (
+            <Reveal key={book.slug} order={i}>
+              <Link to={`/heritage/read/${book.slug}`} lang={ramkabirLang}>
+                <span className="heritage-cover">
+                  <img src={book.art.coverTrim ?? ''} alt="" width={800} height={450} loading="lazy" draggable={false} />
                 </span>
-              </span>
-            </Link>
-            <div className="heritage-strip">
-              {ramkabirBooks.map((book) => {
-                const cover = book.art.coverTrim ?? book.art.cover;
-                if (!cover) return null;
-                return (
-                  <Link key={book.slug} className="heritage-strip-item" to={`/heritage/read/${book.slug}`}>
-                    <img src={cover} alt="" loading="lazy" />
-                  </Link>
-                );
-              })}
-            </div>
+                {book.title[ramkabirLang] ?? book.title.en}
+              </Link>
+            </Reveal>
+          ))}
+        </div>
+      </section>
+
+      <section className="about wrap" id="about" lang="en">
+        <Reveal className="about-words">
+          <h2 className="section-title" lang={lang}>
+            {ui('about', lang)}
+          </h2>
+          <img className="about-photo" src={headshot} alt="Mann Patel" width={160} height={160} loading="lazy" />
+          <p className="about-name">Mann Patel</p>
+          <p>A story read to you by someone who loves you builds the room the rest of your life gets built around.</p>
+          <p>I wrote these with my AI stack. The stories come from people I love: Dada in his garden, Ba in her kitchen.</p>
+          <p>Fablewick is how any child, anywhere, gets that room too.</p>
+          <div className="actions">
+            <Button href="https://mannp.com">
+              <IconGlobe size={18} /> mannp.com
+            </Button>
+            <Button
+              type="button"
+              variant="quiet"
+              onClick={onEmail}
+              title="Copy address and open mail"
+              aria-label="Email, copies the address and opens your mail app"
+            >
+              <IconEnvelope size={18} />
+              <span aria-live="polite">{emailLabel}</span>
+            </Button>
+            <Button href={CONTACT_LINKEDIN} variant="quiet">
+              <IconLinkedIn size={18} /> LinkedIn
+            </Button>
           </div>
         </Reveal>
-      </Section>
 
-      <Section id="about" title="About">
-        <Reveal>
-          <div className="about-grid">
-            <img className="about-headshot" src={headshotUrl} alt="Mann Patel" />
-            <div className="about-copy">
-              <p className="about-name">Mann Patel</p>
-              <p className="about-line">
-                A story read to you by someone who loves you builds the room the rest of your life gets built
-                around.
-              </p>
-              <p className="about-line">
-                I wrote these with my AI stack. The stories come from people I love: Dada in his garden, Ba in
-                her kitchen.
-              </p>
-              <p className="about-line">Fablewick is how any child, anywhere, gets that room too.</p>
-              <div className="about-actions">
-                <Button href={RODEO_URL} variant="filled">
-                  <IconGlobe />
-                  <span>mann.rodeo</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleEmailClick}
-                  title="Copy address and open mail"
-                  aria-label="Email, copies the address and opens your mail app"
-                >
-                  <IconEnvelope />
-                  <span>{emailLabel}</span>
-                </Button>
-                <Button href={CONTACT_LINKEDIN} variant="outline">
-                  <IconLinkedIn />
-                  <span>LinkedIn</span>
-                </Button>
-              </div>
-            </div>
-          </div>
+        <h3 className="sub-title">How a story gets made</h3>
+        <ol className="steps">
+          {STEPS.map((step, i) => (
+            <li key={step.title}>
+              <Reveal order={i}>
+                <span className="step-number">{i + 1}</span>
+                <span className="step-title">{step.title}</span>
+                <span className="step-text">{step.text}</span>
+              </Reveal>
+            </li>
+          ))}
+        </ol>
 
-          <ol className="sop-strip">
-            {SOP_STEPS.map((step) => (
-              <li key={step.n} className="sop-step">
-                <span className="sop-n">{step.n}</span>
-                <span className="sop-title">{step.title}</span>
-                <span className="sop-text">{step.text}</span>
-              </li>
-            ))}
-          </ol>
+        <h3 className="sub-title">Support the library</h3>
+        <ul className="support">
+          <SupportRow label="Venmo" value="@youngceltic18" />
+          <SupportRow label="Zelle" value="732-491-3448" />
+        </ul>
+      </section>
 
-          <div className="support-block">
-            <p className="support-heading">Support the library</p>
-            <SupportHandle label="Venmo" value="@youngceltic18" />
-            <SupportHandle label="Zelle" value="732-491-3448" />
-          </div>
-        </Reveal>
-      </Section>
-
-      <footer className="site-footer">
-        <p>Fablewick is made with love. © {year}</p>
-      </footer>
+      <SiteFooter lang={lang} />
     </main>
   );
 }

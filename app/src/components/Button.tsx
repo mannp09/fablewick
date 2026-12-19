@@ -2,7 +2,7 @@ import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from 'reac
 import { Link, type LinkProps as RouterLinkProps } from 'react-router-dom';
 import './Button.css';
 
-type Variant = 'filled' | 'outline' | 'ghost';
+type Variant = 'filled' | 'quiet';
 
 interface BaseProps {
   variant?: Variant;
@@ -15,8 +15,8 @@ type RouteProps = BaseProps & RouterLinkProps & { to: string; href?: undefined }
 type ButtonProps = BaseProps &
   ButtonHTMLAttributes<HTMLButtonElement> & { href?: undefined; to?: undefined };
 
-// One button for the whole app: filled (primary), outline (secondary) or
-// ghost (quiet, text-weight). 44px minimum height everywhere per the
+// One button for the whole app: filled (primary) or quiet (secondary).
+// 44px minimum height everywhere per the
 // design system's tap-target floor. Renders a react-router Link for an
 // in-app route (`to`), a plain anchor for an external/asset href
 // (`href`), or a <button> for an action with neither.

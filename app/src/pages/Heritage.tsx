@@ -1,143 +1,86 @@
-import { Link } from 'react-router-dom';
 import { useState } from 'react';
-import Section from '../components/Section';
+import Button from '../components/Button';
+import { IconChevronRight } from '../components/icons';
+import PageMeta from '../components/PageMeta';
 import Reveal from '../components/Reveal';
+import SiteFooter from '../components/SiteFooter';
+import StoryCard from '../components/StoryCard';
+import { LANGUAGES, RAMKABIR_LANGUAGE_CODES, useLanguage } from '../context/LanguageContext';
 import { ramkabirBooks } from '../data';
-import Starfield from '../reader/Starfield';
 import LevelControl from '../heritage/LevelControl';
-import { heritageLevelLabel } from '../heritage/i18n';
-import { HERITAGE_LANGUAGES, readHeritageLanguage, readHeritageLevel, storeHeritageLanguage, storeHeritageLevel } from '../heritage/state';
-import './Reader.css';
+import { ui } from '../i18n/ui';
+import { leadStory, readLevel, saveLevel } from '../stage/progress';
 import './Library.css';
-import './Heritage.css';
-
-const HERITAGE_LANG_NAMES: Record<string, string> = { en: 'English', hi: 'हिंदी', gu: 'ગુજરાતી' };
-
-const LEVEL_NAMES = ['kids', 'adults', 'seniors'];
-
-// The synced data (src/data/ramkabir.json, from the story sources under
-// library/) carries each book's levelNames in the order the source
-// object happens to declare them - adults, kids, seniors - not the
-// reading-age order a person expects on a chip row. Sort display copies
-// to LEVEL_NAMES's order rather than touching the data file itself.
-function orderedLevelNames(levelNames: string[]): string[] {
-  return LEVEL_NAMES.filter((l) => levelNames.includes(l));
-}
 
 export default function Heritage() {
-  const [lang, setLang] = useState<string>(() => readHeritageLanguage());
-  const [level, setLevel] = useState(() => readHeritageLevel(LEVEL_NAMES));
-
-  const handleLangChange = (code: string) => {
-    setLang(code);
-    storeHeritageLanguage(code);
-  };
-  const handleLevelChange = (next: string) => {
-    setLevel(next);
-    storeHeritageLevel(next);
-  };
+  const { ramkabirLang: lang, setLang } = useLanguage();
+  const [level, setLevel] = useState(readLevel);
+  const [lead] = useState(() => leadStory('ramkabir', ramkabirBooks));
+  const shelf = [lead.book, ...ramkabirBooks.filter((b) => b !== lead.book)];
 
   return (
-    <main className="library-page">
-      <section className="hero hero-heritage">
-        <Starfield />
-        <div className="hero-inner">
-          <span className="heritage-kicker-tag">Heritage Edition</span>
-          <h1 className="heritage-hero-title">Ramkabir</h1>
-          <p className="hero-tagline">Five stories from the Ram and Kabir tradition, in three reading levels.</p>
+    <main>
+      <PageMeta title="Ramkabir, the Heritage Edition | Fablewick" lang={lang} />
 
-          <div className="heritage-controls-row">
-            <div className="hero-langs" role="group" aria-label="Story language">
-              {HERITAGE_LANGUAGES.map((code) => (
-                <button
-                  key={code}
-                  type="button"
-                  className="hero-lang-chip"
-                  aria-pressed={code === lang}
-                  onClick={() => handleLangChange(code)}
-                >
-                  {HERITAGE_LANG_NAMES[code]}
-                </button>
-              ))}
-            </div>
-            <LevelControl
-              levelNames={LEVEL_NAMES}
-              level={level}
-              lang={lang}
-              onChange={handleLevelChange}
-              className="heritage-hero-levels"
-            />
+      <section className="hero hero-ramkabir wrap">
+        <p className="hero-kicker">{ui('heritageEdition', lang)}</p>
+        <h1 className="hero-title">{ui('ramkabir', lang)}</h1>
+        <p className="hero-line">{ui('ramkabirLine', lang)}</p>
+        <div className="hero-controls">
+          <LevelControl
+            level={level}
+            lang={lang}
+            onChange={(l) => {
+              setLevel(l);
+              saveLevel(l);
+            }}
+          />
+          <div className="hero-languages" role="group" aria-label={ui('language', lang)}>
+            {LANGUAGES.filter((l) => RAMKABIR_LANGUAGE_CODES.includes(l.code)).map((l) => (
+              <button key={l.code} type="button" lang={l.code} aria-pressed={l.code === lang} onClick={() => setLang(l.code)}>
+                {l.label}
+              </button>
+            ))}
           </div>
-
-          <Link className="heritage-back-link" to="/">
-            <span aria-hidden="true">&#8592;</span> Back to Fablewick
-          </Link>
         </div>
       </section>
 
-      <Section id="stories">
-        <div className="card-grid">
-          {ramkabirBooks.map((book) => {
-            const title = book.title[lang] ?? book.title.en;
-            const moral = book.moral[lang] ?? book.moral.en;
-            const cover = book.art.coverTrim ?? book.art.cover;
-            return (
-              <Reveal key={book.slug}>
-                <Link className="book-card" to={`/heritage/read/${book.slug}`}>
-                  <div className="book-card-media">
-                    {cover && <img src={cover} alt="" loading="lazy" />}
-                    <span className="age-chip">{book.levelNames.length} levels</span>
-                  </div>
-                  <div className="book-card-body">
-                    <h3 className="book-card-title">{title}</h3>
-                    <p className="book-card-lesson">{moral}</p>
-                    <ul className="book-card-tags">
-                      {orderedLevelNames(book.levelNames).map((l) => (
-                        <li key={l} className="chip">
-                          {heritageLevelLabel(lang, l)}
-                        </li>
-                      ))}
-                    </ul>
-                    <span className="btn btn-filled book-card-cta">
-                      Read story
-                      <span className="cta-arrow" aria-hidden="true">
-                        →
-                      </span>
-                    </span>
-                  </div>
-                </Link>
-              </Reveal>
-            );
-          })}
+      <section className="shelf wrap" id="stories">
+        <h2 className="visually-hidden">{ui('stories', lang)}</h2>
+        <div className="story-grid">
+          {shelf.map((book, i) => (
+            <Reveal key={book.slug} order={i === 0 ? 0 : i % 3}>
+              <StoryCard
+                to={`/heritage/read/${book.slug}`}
+                title={book.title[lang] ?? book.title.en}
+                line={book.moral[lang] ?? book.moral.en}
+                cover={book.art.coverTrim}
+                coverLarge={book.art.coverTrim1600}
+                lead={i === 0 ? ui(lead.resumed ? 'continueReading' : 'tonight', lang) : undefined}
+              />
+            </Reveal>
+          ))}
         </div>
-      </Section>
+      </section>
 
-      <Section id="about-heritage" title="About this edition">
-        <Reveal>
-          <div className="heritage-about">
-            <p className="about-line">
-              A visual retelling of five stories from the Ram and Kabir tradition, in three reading levels for
-              kids, adults, and seniors.
-            </p>
-            <p className="about-line">
-              Source material:{' '}
-              <a href="https://ramkabir.org" target="_blank" rel="noopener">
-                Ramkabir.org
-              </a>{' '}
-              and{' '}
-              <a href="https://www.njbhagatsamaj.org" target="_blank" rel="noopener">
-                NJ Bhagat Samaj
-              </a>
-              .
-            </p>
-            <p className="about-line">Authored by Mann Patel. Part of Fablewick.</p>
+      <section className="about wrap" id="about-heritage">
+        <Reveal className="about-words">
+          <h2 className="section-title">{ui('aboutEdition', lang)}</h2>
+          <p className="section-line">{ui('aboutEditionBody', lang)}</p>
+          <p className="sources-label">{ui('sources', lang)}</p>
+          <div className="actions" lang="en">
+            <Button href="https://ramkabir.org" variant="quiet">
+              Ramkabir.org <IconChevronRight size={16} />
+            </Button>
+            <Button href="https://www.njbhagatsamaj.org" variant="quiet">
+              NJ Bhagat Samaj <IconChevronRight size={16} />
+            </Button>
           </div>
+          <p className="authored">{ui('authored', lang)}</p>
         </Reveal>
-      </Section>
+      </section>
 
-      <footer className="site-footer">
-        <p>Fablewick is made with love. © {new Date().getFullYear()}</p>
-      </footer>
+      <SiteFooter lang={lang} />
     </main>
   );
 }

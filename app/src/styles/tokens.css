@@ -1,87 +1,148 @@
-/* Fablewick palette, lifted from CLAUDE.md at the repo root. The dusk
-   gradient stops are read verbatim from the live library/fablewick-landing.html
-   reader stage (its "DUSK THEME" body background) so the app never drifts
-   from the shipped site's own night sky. */
+/* Fablewick, Apple design language (2026-12-18): one night sky, quiet
+   type, pill buttons, glass bars, no boxes drawn around things. The dusk
+   hues, the candle amber and the twinkle are Fablewick's own and stay. */
 
-/* Manrope, self-hosted, same @font-face pattern as mann-landing-v3
-   (1-Projects/mann-landing-v3/src/styles/tokens.css) - Mann's ruling
-   2026-09-04: one font for the whole site, upright everywhere. */
+/* On Apple devices this is the system face; everywhere else Manrope, the
+   one face Mann picked for the site. Upright everywhere. */
 @font-face {
   font-family: 'Manrope';
-  src: url('../assets/fonts/Manrope-Variable.ttf') format('truetype-variations'),
-       url('../assets/fonts/Manrope-Variable.ttf') format('truetype');
+  src: url('../assets/fonts/Manrope-Variable.woff2') format('woff2');
   font-weight: 200 900;
   font-style: normal;
   font-display: swap;
 }
 
 :root {
-  --cream: #FBF6EE;
-  --ink: #2A2118;
-  --sage: #8FA68A;
-  --amber: #D4925E;
-  --coral: #D67A6E;
+  color-scheme: dark;
 
-  /* dusk gradient stops, verbatim from fablewick-landing.html */
-  --dusk-top: #1C2A52;
-  --dusk-mid: #46396A;
-  --dusk-bottom: #B97E7A;
-  --dusk-ink: #F3ECE2;
-  --dusk: linear-gradient(180deg, var(--dusk-top) 0%, var(--dusk-mid) 52%, var(--dusk-bottom) 100%);
+  --night: #0b1130;
+  --text: #f6f1e8;
+  --text-2: #d8d2e2;
+  --flame: #f2b06e;
+  --flame-ink: #2a1a0c;
 
-  --line: rgba(42, 33, 24, 0.12);
-  --shadow-soft: 0 1px 2px rgba(42, 33, 24, 0.06), 0 8px 20px rgba(42, 33, 24, 0.08);
-  --shadow-warm: 0 2px 4px rgba(42, 33, 24, 0.08), 0 16px 34px rgba(42, 33, 24, 0.12);
-  --shadow-cozy: 0 4px 10px rgba(42, 33, 24, 0.10), 0 24px 48px rgba(42, 33, 24, 0.16);
+  /* Nearly solid, so a star never twinkles through the words on a card. */
+  --tile: rgba(50, 52, 106, 0.9);
+  --tile-hover: rgba(62, 63, 120, 0.94);
+  --control: rgba(74, 74, 124, 0.92);
+  --glass: rgba(14, 19, 48, 0.82);
+  --sheet: #24264f;
+  --hair: rgba(255, 255, 255, 0.14);
 
-  --radius-soft: 12px;
-  --radius-warm: 20px;
-  --radius-cozy: 28px;
+  --nav-h: 52px;
+  --gutter: 22px;
+  --wide: 1920px;
 
-  --font-display: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-body: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-ui: 'Manrope', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --glow: 0 0 0 1px rgba(242, 176, 110, 0.28), 0 18px 60px -8px rgba(242, 160, 90, 0.42);
+
+  --font: -apple-system, BlinkMacSystemFont, 'Manrope', 'Nirmala UI', 'Noto Sans Devanagari', 'Noto Sans Gujarati',
+    'Segoe UI', sans-serif;
+}
+@media (min-width: 735px) {
+  :root {
+    --gutter: 40px;
+  }
+}
+@media (min-width: 1069px) {
+  :root {
+    --gutter: clamp(40px, 4vw, 80px);
+  }
+}
+@media (max-width: 734px) {
+  :root {
+    --nav-h: 48px;
+  }
 }
 
 * {
   box-sizing: border-box;
 }
-
 html {
-  scroll-behavior: smooth;
+  background: var(--night);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
-
 body {
   margin: 0;
-  background: var(--cream);
-  color: var(--ink);
-  font-family: var(--font-body);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 17px;
+  line-height: 1.47;
+  letter-spacing: -0.016em;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
-
-h1, h2, h3, p {
+h1,
+h2,
+h3,
+p,
+ol,
+ul {
   margin: 0;
+  padding: 0;
 }
-
+ol,
+ul {
+  list-style: none;
+}
+img {
+  display: block;
+  -webkit-user-drag: none;
+}
 a {
   color: inherit;
+  text-decoration: none;
 }
-
 button {
-  font-family: var(--font-ui);
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible {
+  outline: 3px solid var(--flame);
+  outline-offset: 3px;
 }
 
-a:focus-visible,
-button:focus-visible {
-  outline: 2px solid var(--amber);
-  outline-offset: 2px;
+/* Tight tracking is for Latin letters. Devanagari and Gujarati need their
+   natural spacing and more room above and below for the vowel signs. */
+:lang(hi),
+:lang(gu) {
+  letter-spacing: 0 !important;
+}
+
+/* The candle's light can reach past a phone's edge; the page cannot. */
+main {
+  overflow-x: clip;
+}
+
+.wrap {
+  width: calc(100% - 2 * var(--gutter));
+  max-width: var(--wide);
+  margin-inline: auto;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-  * {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.001ms !important;
     transition-duration: 0.001ms !important;
   }

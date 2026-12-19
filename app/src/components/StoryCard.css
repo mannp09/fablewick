@@ -1,0 +1,128 @@
+.story-grid {
+  display: grid;
+  gap: 20px;
+}
+.story-grid > .reveal {
+  min-width: 0;
+  display: flex;
+}
+
+.story {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-radius: 24px;
+  background: var(--tile);
+  transition: background-color 0.4s ease, box-shadow 0.5s ease, transform 0.5s var(--ease-out);
+}
+.story-art {
+  overflow: hidden;
+  border-radius: 24px 24px 0 0;
+  aspect-ratio: 16 / 9;
+}
+.story-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 0.9s var(--ease-out);
+}
+.story-words {
+  padding: 20px 22px 24px;
+}
+.story-title {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.018em;
+}
+.story-line {
+  margin-top: 6px;
+  font-size: 16px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.story-note {
+  margin-top: 10px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.story-kicker {
+  margin-bottom: 4px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--flame);
+}
+
+/* The candle reaches the card you point at. */
+@media (hover: hover) {
+  .story:hover {
+    background: var(--tile-hover);
+    box-shadow: var(--glow);
+    transform: translateY(-4px);
+  }
+  .story:hover .story-art img {
+    transform: scale(1.035);
+  }
+}
+.story:focus-visible {
+  border-radius: 24px;
+  box-shadow: var(--glow);
+}
+
+@media (min-width: 735px) {
+  .story-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .story-grid > .reveal:first-child {
+    grid-column: span 2;
+  }
+  /* The lead card: picture edge to edge, words resting on its dusk. */
+  .story-lead {
+    min-height: clamp(340px, 40vw, 470px);
+    justify-content: flex-end;
+    overflow: hidden;
+    isolation: isolate;
+  }
+  .story-lead .story-art {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    aspect-ratio: auto;
+    border-radius: 24px;
+  }
+  .story-lead .story-art img {
+    object-position: 50% 30%;
+  }
+  .story-lead .story-art::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(11, 17, 48, 0) 22%, rgba(11, 17, 48, 0.78) 58%, rgba(11, 17, 48, 0.94) 100%);
+  }
+  .story-lead .story-words {
+    max-width: 640px;
+    padding: 0 34px 32px;
+  }
+  .story-lead .story-title {
+    font-size: clamp(30px, 3vw, 40px);
+    line-height: 1.12;
+  }
+  .story-lead .story-line {
+    font-size: 19px;
+    color: var(--text);
+  }
+}
+@media (min-width: 1069px) {
+  .story-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .story-lead {
+    min-height: 100%;
+  }
+}
+@media (min-width: 1600px) {
+  .story-grid-wide {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}

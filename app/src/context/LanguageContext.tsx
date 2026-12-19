@@ -1,23 +1,21 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 
-// The five languages Fablewick ships in (per docs/v2-plan-2026-09-04.md,
-// Rulings: "Fablewick stays languages only, en, hi, gu, es, fr"). Each
-// name is written in its own script, not transliterated, so the chip
-// itself is proof the language is really there.
+// The five languages Fablewick ships in. Each name is written in its own
+// script, so the choice itself is proof the language is really there.
 export const LANGUAGES = [
-  { code: 'en', label: 'English', short: 'EN' },
-  { code: 'hi', label: 'हिन्दी', short: 'HI' },
-  { code: 'gu', label: 'ગુજરાતી', short: 'GU' },
-  { code: 'es', label: 'Español', short: 'ES' },
-  { code: 'fr', label: 'Français', short: 'FR' },
+  { code: 'en', label: 'English' },
+  { code: 'hi', label: 'हिन्दी' },
+  { code: 'gu', label: 'ગુજરાતી' },
+  { code: 'es', label: 'Español' },
+  { code: 'fr', label: 'Français' },
 ] as const;
 
 export type LanguageCode = (typeof LANGUAGES)[number]['code'];
 
-// Shared with the reader (src/reader/constants.ts: LANG_STORAGE_KEY) so a
-// language chosen on either the library page or inside a story carries
-// over to the other, through the one localStorage key both read and
-// write.
+// Ramkabir ships three of the five. A reader who picked Spanish or French
+// sees Ramkabir in English, and gets their own language back in the library.
+export const RAMKABIR_LANGUAGE_CODES: readonly LanguageCode[] = ['en', 'hi', 'gu'];
+
 const STORAGE_KEY = 'fablewick.lang';
 
 function readStoredLanguage(): LanguageCode {
@@ -25,33 +23,36 @@ function readStoredLanguage(): LanguageCode {
     const stored = window.localStorage.getItem(STORAGE_KEY);
     if (stored && LANGUAGES.some((l) => l.code === stored)) return stored as LanguageCode;
   } catch {
-    // localStorage unavailable (private mode, etc). Fall through to default.
+    // storage unavailable: the default below still works
   }
   return 'en';
 }
 
 interface LanguageContextValue {
   lang: LanguageCode;
+  ramkabirLang: LanguageCode;
   setLang: (code: LanguageCode) => void;
 }
 
 const LanguageContext = createContext<LanguageContextValue | undefined>(undefined);
 
-// Site-wide language: card blurbs read it now, the readers read it once
-// wave 3 wires them up. Persisted so a returning visitor keeps their
-// language across a reload.
+// The one place the chosen language lives. The header, both library pages
+// and both readers all read it here, so they can never disagree.
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<LanguageCode>(() => readStoredLanguage());
+  const [lang, setLang] = useState<LanguageCode>(() => readStoredLanguage());
 
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEY, lang);
     } catch {
-      // ignore write failures, the in-memory state still works this session
+      // the choice still holds for this visit
     }
   }, [lang]);
 
-  const value = useMemo(() => ({ lang, setLang: setLangState }), [lang]);
+  const value = useMemo<LanguageContextValue>(
+    () => ({ lang, setLang, ramkabirLang: RAMKABIR_LANGUAGE_CODES.includes(lang) ? lang : 'en' }),
+    [lang],
+  );
 
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }

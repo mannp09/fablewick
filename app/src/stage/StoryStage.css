@@ -1,0 +1,514 @@
+.stage {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+/* ------------------------------------------------------------- top bar */
+.stage-top {
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto) 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: max(8px, env(safe-area-inset-top)) var(--gutter) 8px;
+  transition: opacity 0.5s ease;
+}
+.stage-home {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin-left: -6px;
+  font-size: 17px;
+  color: var(--flame);
+}
+.stage-title {
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 600;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stage-tools {
+  justify-self: end;
+  display: flex;
+  gap: 8px;
+}
+.tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background-color 0.25s ease, color 0.25s ease, box-shadow 0.35s ease;
+}
+.tool:hover:not(:disabled),
+.tool[aria-expanded='true'] {
+  background: rgba(255, 255, 255, 0.22);
+}
+.tool:disabled {
+  color: rgba(255, 255, 255, 0.38);
+  cursor: default;
+}
+.tool.is-on {
+  background: var(--flame);
+  color: var(--flame-ink);
+  animation: listening 2.4s ease-in-out infinite;
+}
+@keyframes listening {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(242, 176, 110, 0.5);
+  }
+  50% {
+    box-shadow: 0 0 26px 6px rgba(242, 176, 110, 0.55);
+  }
+}
+.tool-aa {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------- Aa options */
+.stage-options {
+  position: relative;
+}
+.options {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(310px, calc(100vw - 24px));
+  max-height: calc(100dvh - 84px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--sheet);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.5), 0 0 0 1px var(--hair);
+  animation: drop 0.28s var(--ease-out);
+}
+.options-label {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.options-label:first-child {
+  margin-top: 0;
+}
+.options .lang-list {
+  margin-inline: -8px;
+}
+.text-size {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  border-radius: 980px;
+  background: rgba(255, 255, 255, 0.13);
+}
+.text-size button {
+  min-height: 46px;
+  border-radius: 980px;
+  font-weight: 600;
+}
+.text-size button:disabled {
+  color: rgba(255, 255, 255, 0.38);
+  cursor: default;
+}
+.text-size-small {
+  font-size: 15px;
+}
+.text-size-large {
+  font-size: 23px;
+}
+.text-size-steps {
+  display: flex;
+  gap: 6px;
+}
+.text-size-steps i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3);
+}
+.text-size-steps i.on {
+  background: var(--flame);
+}
+
+/* ------------------------------------------------------------ the view */
+.stage-view {
+  flex: 1;
+  min-height: 0;
+  container-type: size;
+  touch-action: pan-y pinch-zoom;
+}
+.leaf {
+  height: 100%;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+  scrollbar-width: thin;
+  animation: leaf-in 0.6s var(--ease-out);
+  /* Words and glow melt into the bars instead of being cut by them. */
+  --fade-top: 0px;
+  --fade: linear-gradient(transparent, #000 var(--fade-top), #000 calc(100% - 28px), transparent);
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
+.leaf:focus-visible {
+  outline-offset: -3px;
+}
+@keyframes leaf-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.glow-art {
+  position: relative;
+  aspect-ratio: 16 / 9;
+}
+.glow-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.glow-art-halo {
+  position: absolute;
+  inset: 0;
+  filter: blur(44px) saturate(1.5);
+  opacity: 0.5;
+  transform: scale(1.03);
+  animation: halo 7s ease-in-out infinite;
+}
+.glow-art-picture {
+  position: relative;
+  border-radius: 24px;
+}
+@keyframes halo {
+  0%,
+  100% {
+    opacity: 0.36;
+  }
+  50% {
+    opacity: 0.62;
+  }
+}
+
+/* Cover and ending: picture, then words, centred together. The flexible
+   space above and below shrinks to nothing on a short screen, so the top
+   can always be scrolled to. */
+.leaf-cover {
+  --fade-top: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(22px, 4cqh, 40px);
+  padding: 28px var(--gutter);
+  text-align: center;
+}
+.leaf-cover::before,
+.leaf-cover::after {
+  content: '';
+  flex: 1 0 0;
+}
+.leaf-cover .glow-art {
+  flex: none;
+  width: min(100%, 860px, 46cqh * 16 / 9);
+}
+.leaf-words {
+  flex: none;
+  max-width: 720px;
+}
+.leaf-kicker {
+  margin-bottom: 6px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--flame);
+}
+.leaf-words h1 {
+  font-size: clamp(34px, 4.4vw, 60px);
+  font-weight: 600;
+  line-height: 1.07;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.leaf-words h1:lang(hi),
+.leaf-words h1:lang(gu) {
+  line-height: 1.28;
+}
+.leaf-line {
+  margin: 12px auto 0;
+  max-width: 34em;
+  font-size: clamp(18px, 1.5vw, 21px);
+  line-height: 1.42;
+  color: var(--text-2);
+  text-wrap: balance;
+}
+.leaf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 24px;
+}
+.leaf-ending .glow-art {
+  width: min(100%, 560px, 36cqh * 16 / 9);
+}
+.ending-spark {
+  display: block;
+  width: 26px;
+  height: 26px;
+  margin: 0 auto 10px;
+  color: var(--flame);
+  filter: drop-shadow(0 0 10px rgba(242, 176, 110, 0.9));
+  animation: twinkle 4s ease-in-out infinite;
+}
+
+/* A story page on an upright screen: picture on top, words under it. */
+.leaf-art .glow-art {
+  width: min(100%, 60cqh * 16 / 9);
+  margin-inline: auto;
+}
+.leaf-text {
+  max-width: 40em;
+  margin-inline: auto;
+  padding: 30px var(--gutter) 44px;
+  font-size: calc(20px * var(--reading));
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+  overflow-wrap: break-word;
+}
+.leaf-text:lang(hi),
+.leaf-text:lang(gu) {
+  line-height: 1.75;
+}
+.leaf-text p + p {
+  margin-top: 0.85em;
+}
+@media (max-width: 734px) {
+  .leaf-story .glow-art-picture {
+    border-radius: 0;
+  }
+}
+@media (min-width: 735px) {
+  .leaf-art {
+    padding: 16px var(--gutter) 0;
+  }
+  .leaf-text {
+    font-size: calc(22px * var(--reading));
+  }
+}
+
+/* Wide screens: the picture stays put on the left, whole and uncropped,
+   while longer words scroll beside it. */
+@media (min-width: 640px) and (min-aspect-ratio: 11/10) {
+  .leaf-story {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    /* As tall as the words, so a long page starts at its first line. */
+    grid-auto-rows: max-content;
+    --fade-top: 20px;
+    column-gap: clamp(28px, 4vw, 76px);
+    padding-inline: max(var(--gutter), (100cqw - 1680px) / 2);
+  }
+  .leaf-art {
+    position: sticky;
+    top: 0;
+    display: flex;
+    align-items: center;
+    height: 100cqh;
+    padding: 0;
+  }
+  .leaf-art .glow-art {
+    width: min(100%, (100cqh - 56px) * 16 / 9);
+  }
+  .leaf-story .glow-art-picture {
+    border-radius: 24px;
+  }
+  .leaf-text {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    width: 100%;
+    max-width: 34em;
+    min-height: 100cqh;
+    margin-inline: 0;
+    padding: 28px 6px 36px 0;
+    font-size: calc(clamp(18px, 1.5vw, 24px) * var(--reading));
+  }
+}
+
+/* A phone on its side: less height, so picture and words share the row. */
+@media (min-width: 640px) and (min-aspect-ratio: 11/10) and (max-height: 500px) {
+  .leaf-cover {
+    flex-direction: row;
+    text-align: left;
+  }
+  .leaf-cover::before,
+  .leaf-cover::after {
+    display: none;
+  }
+  .leaf-cover .glow-art,
+  .leaf-ending .glow-art {
+    width: 44%;
+  }
+  .leaf-words {
+    flex: 1;
+    margin-block: auto;
+  }
+  .leaf-words h1 {
+    font-size: 28px;
+  }
+  .leaf-line {
+    margin-inline: 0;
+    font-size: 16px;
+  }
+  .leaf-actions {
+    justify-content: flex-start;
+    margin-top: 14px;
+  }
+  .ending-spark {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------- bottom bar */
+.stage-bottom {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 8px var(--gutter) max(12px, env(safe-area-inset-bottom));
+  transition: opacity 0.5s ease;
+}
+.turn {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 0 18px 0 12px;
+  border-radius: 980px;
+  background: var(--control);
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.25s ease, box-shadow 0.35s ease;
+}
+.turn:hover:not(:disabled) {
+  background: #5c5c94;
+}
+/* Out of the row entirely, so the dots stay centred on the cover. */
+.turn:disabled {
+  position: absolute;
+  visibility: hidden;
+}
+.turn-next {
+  grid-column: 3;
+  justify-self: end;
+  padding: 0 12px 0 18px;
+  background: var(--flame);
+  color: var(--flame-ink);
+}
+.turn-next:hover:not(:disabled) {
+  background: #f8bd82;
+  box-shadow: 0 0 34px rgba(242, 176, 110, 0.5);
+}
+.stage-place {
+  grid-column: 2;
+  text-align: center;
+}
+.stage-place p {
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--text);
+}
+.dots {
+  display: flex;
+  justify-content: center;
+}
+.dot {
+  position: relative;
+  width: 24px;
+  height: 24px;
+}
+.dot::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.34);
+  transition: background-color 0.3s ease, box-shadow 0.3s ease, transform 0.3s var(--ease-out);
+}
+.dot:hover::before {
+  background: rgba(255, 255, 255, 0.7);
+}
+.dot[aria-current]::before {
+  background: var(--flame);
+  box-shadow: 0 0 12px 2px rgba(242, 176, 110, 0.75);
+  transform: scale(1.15);
+}
+
+.is-idle {
+  opacity: 0;
+}
+.is-idle:focus-within {
+  opacity: 1;
+}
+
+@media (max-width: 734px) {
+  .stage-top {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-inline: 12px;
+  }
+  .stage-title {
+    font-size: 15px;
+  }
+  .stage-home {
+    justify-content: center;
+    width: 44px;
+    margin-left: 0;
+  }
+  .stage-home span {
+    display: none;
+  }
+  .stage-bottom {
+    gap: 4px;
+    padding-inline: 12px;
+  }
+  .dot {
+    width: 20px;
+  }
+}
+@media (max-width: 400px) {
+  .turn {
+    padding: 0 13px 0 8px;
+    font-size: 15px;
+  }
+  .turn-next {
+    padding: 0 8px 0 13px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .glow-art-halo,
+  .tool.is-on,
+  .ending-spark {
+    animation: none;
+  }
+}

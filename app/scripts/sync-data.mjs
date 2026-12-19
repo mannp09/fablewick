@@ -13,7 +13,7 @@
 //   Ramkabir art          -> library/assets/ramkabir/<slug>/{cover,page-N}.jpg
 //   Trimmed covers        -> library/assets/covers-trimmed/<slug>[-800].jpg
 //                            (heritage-<slug>[-800].jpg for Ramkabir)
-//   Headshot              -> claude-workspace/1-Projects/mann-landing-v3/public/headshot.jpg
+//   Headshot              -> headshot.jpg at the repo root
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -24,10 +24,9 @@ const REPO = path.resolve(APP, '..');
 const DATA_DIR = path.join(APP, 'src/data');
 const PUBLIC_ART = path.join(APP, 'public/art');
 
-const HEADSHOT_SRC = path.resolve(
-  REPO,
-  '../../claude-workspace/1-Projects/mann-landing-v3/public/headshot.jpg',
-);
+// The old source folder is gone; the photo at the repo root is the same file
+// and is what the old library/ pages still use.
+const HEADSHOT_SRC = path.join(REPO, 'headshot.jpg');
 
 const COVERS_TRIMMED = path.join(REPO, 'library/assets/covers-trimmed');
 

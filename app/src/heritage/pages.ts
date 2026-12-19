@@ -1,5 +1,4 @@
 import type { RamkabirBook } from '../data';
-import type { StagePage } from '../reader/types';
 
 // Ramkabir's own text isn't split into five pages the way Fablewick's
 // is - `book.levels[level][lang]` is one string per paragraph, and a
@@ -36,7 +35,7 @@ function groupBoundaries(n: number): number[] {
 // five needed for one paragraph per group; the n <= 5 branch is a
 // safety net rather than the common path, so a shorter future story
 // never crashes the reader.
-export function groupParagraphs(paragraphs: string[]): string[][] {
+function groupParagraphs(paragraphs: string[]): string[][] {
   const n = paragraphs.length;
   if (n === 0) return [[], [], [], [], []];
   if (n <= 5) {
@@ -54,25 +53,13 @@ export function groupParagraphs(paragraphs: string[]): string[][] {
   return groups;
 }
 
-export function levelParagraphs(book: RamkabirBook, level: string, lang: string): string[] {
+function levelParagraphs(book: RamkabirBook, level: string, lang: string): string[] {
   const byLevel = book.levels[level] ?? book.levels[book.levelNames[0]] ?? {};
   return byLevel[lang] ?? byLevel.en ?? [];
 }
 
-const CONTENT_COUNT = 5;
-
-export function buildHeritageStagePages(): StagePage[] {
-  const pages: StagePage[] = [{ kind: 'cover', index: 0 }];
-  for (let i = 0; i < CONTENT_COUNT; i++) pages.push({ kind: 'content', index: i });
-  pages.push({ kind: 'end', index: 0 });
-  return pages;
-}
-
-export function heritagePageTextFor(book: RamkabirBook, level: string, lang: string, pageIndex: number): string {
+/** The five pages of a story at one level: its text, grouped to its five pictures. */
+export function heritagePages(book: RamkabirBook, level: string, lang: string): { art: string; paragraphs: string[] }[] {
   const groups = groupParagraphs(levelParagraphs(book, level, lang));
-  return (groups[pageIndex] ?? []).join('\n\n');
-}
-
-export function heritagePageArtUrl(book: RamkabirBook, pageIndex: number): string | undefined {
-  return book.art.pages[pageIndex];
+  return book.art.pages.map((art, i) => ({ art, paragraphs: groups[i] ?? [] }));
 }
