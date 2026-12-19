@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import headshot from '../assets/brand/headshot.jpg';
+import headshot from '../assets/brand/headshot-2026-12.jpg';
 import Button from '../components/Button';
 import { IconEnvelope, IconGlobe, IconLinkedIn } from '../components/icons';
 import PageMeta from '../components/PageMeta';

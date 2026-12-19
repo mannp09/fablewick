@@ -355,6 +355,7 @@ def check_heritage(s):
     s.check("ramkabir: Spanish readers get English", p.evaluate("document.documentElement.lang") == "en")
     p.click(".bar-nav a >> nth=0")
     p.wait_for_selector(".hero-logo")
+    p.wait_for_timeout(300)  # the language is set just after the logo appears
     s.check("ramkabir: and Spanish again in the library", p.evaluate("document.documentElement.lang") == "es")
     s.done(p, "ramkabir")
 
